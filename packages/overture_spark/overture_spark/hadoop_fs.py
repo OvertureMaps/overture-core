@@ -1,17 +1,18 @@
-"""Small driver-side S3 operations through Spark's Hadoop FileSystem.
+"""Driver-side file operations through Spark's Hadoop FileSystem.
 
 These use whatever credentials S3A is configured with on the Spark platform.
 On Wherobots, S3A is the only client that gets the bucket's role.
 
 ``s3://`` URIs are read as ``s3a://``; other URIs, including local paths, go to
-whichever Hadoop FileSystem handles their scheme. For small files only: py4j
-copies every byte through the driver. For Python clients on workers, see
-:mod:`overture_spark.s3`.
+whichever Hadoop FileSystem handles their scheme. Keep text reads and writes
+small: py4j copies their contents through the driver. For Python clients on
+workers, see :mod:`overture_spark.s3`.
 """
 
 from __future__ import annotations
 
 import json
+import os
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -42,6 +43,34 @@ def read_text(spark: SparkSession, uri: str) -> str:
 def read_json(spark: SparkSession, uri: str) -> Any:
     """The JSON document at ``uri``, parsed. Errors as in `read_text`."""
     return json.loads(read_text(spark, uri))
+
+
+def file_size(spark: SparkSession, uri: str) -> int:
+    """Return the length of the file at ``uri`` in bytes.
+
+    A missing path raises py4j's ``Py4JJavaError`` wrapping
+    ``java.io.FileNotFoundException``. For a directory, the returned length
+    depends on the Hadoop FileSystem and does not represent its contents.
+    """
+    path, fs = _path_and_fs(spark, uri)
+    return fs.getFileStatus(path).getLen()
+
+
+def copy_local_file(spark: SparkSession, local_path: str, uri: str) -> None:
+    """Copy a local file to the destination path ``uri``, replacing any file there.
+
+    A relative ``local_path`` is resolved against the driver's working
+    directory. If ``uri`` is an existing directory, Hadoop copies the file
+    inside it rather than replacing the directory.
+
+    A missing path or directory raises ``FileNotFoundError``.
+    """
+    local_path = os.path.abspath(local_path)
+    if not os.path.isfile(local_path):
+        raise FileNotFoundError(f"No local file at {local_path}")
+    path, fs = _path_and_fs(spark, uri)
+    source = spark._jvm.org.apache.hadoop.fs.Path(local_path)
+    fs.copyFromLocalFile(False, True, source, path)
 
 
 def write_text(spark: SparkSession, uri: str, text: str) -> None:
