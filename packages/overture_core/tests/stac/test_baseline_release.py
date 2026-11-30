@@ -143,8 +143,25 @@ class TestResolveBaselineRelease:
         with pytest.raises(ReleaseNotFoundError, match="is not under"):
             resolve_baseline_release(BUCKET, override=override, client=bucket)
 
-    def test_fallback_with_no_release_in_bucket_raises(self, moto_s3, stac):
+    @pytest.mark.parametrize("prefix", ["release/", ""])
+    def test_fallback_ignores_folders_that_are_not_releases(self, bucket, stac, prefix):
+        # "latest" and, at the bucket root, "release" and "registry" all sort
+        # after a release name.
+        for key in ("release/latest/x", "release/_tmp/x", "2026-12-16.0/x"):
+            bucket.put_object(Bucket=BUCKET, Key=key, Body=b"x")
+        stac(StacUnavailableError("down"))
+
+        result = resolve_baseline_release(
+            BUCKET, allow_bucket_fallback=True, prefix=prefix, client=bucket
+        )
+
+        assert result.release == ("2026-11-18.0" if prefix else "2026-12-16.0")
+
+    @pytest.mark.parametrize("keys", [[], ["release/latest/x", "release/2026-11/x"]])
+    def test_fallback_with_no_release_in_bucket_raises(self, moto_s3, stac, keys):
         moto_s3.create_bucket(Bucket=BUCKET)
+        for key in keys:
+            moto_s3.put_object(Bucket=BUCKET, Key=key, Body=b"x")
         stac(StacUnavailableError("down"))
 
         with pytest.raises(ReleaseNotFoundError, match="No release found"):

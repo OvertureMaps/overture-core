@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import urllib.request
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -19,6 +20,7 @@ from overture_core.stac.catalog import PROD_ROOT_HREF
 BaselineSource = Literal["override", "stac", "bucket_listing"]
 
 RELEASE_PREFIX = "release/"
+_RELEASE_NAME = re.compile(r"\d{4}-\d{2}-\d{2}\.\d+")
 STAC_TIMEOUT_SECONDS = 30
 
 
@@ -99,7 +101,8 @@ def resolve_baseline_release(
        catalog is only updated once a release is fully published, so unlike
        a bucket listing it never names a half-copied release.
     3. Only when *allow_bucket_fallback* is true and the catalog could not be
-       read: the greatest release name under *prefix* in *release_bucket*.
+       read: the greatest release name (``YYYY-MM-DD.N``) under *prefix* in
+       *release_bucket*. Other folders there are ignored.
 
     Whichever is chosen must exist under *prefix* in *release_bucket*.
 
@@ -133,9 +136,12 @@ def resolve_baseline_release(
     available = list_common_prefixes(release_bucket, prefix, client=client)
     location = f"s3://{release_bucket}/{prefix}"
     if release is None:
-        if not available:
+        # Other folders can sit next to the releases, so only names shaped
+        # like a release (YYYY-MM-DD.N) are candidates.
+        releases = [name for name in available if _RELEASE_NAME.fullmatch(name)]
+        if not releases:
             raise ReleaseNotFoundError(f"No release found under {location}")
-        release = max(available)
+        release = max(releases)
     elif release not in available:
         raise ReleaseNotFoundError(
             f"Release '{release}' (from {source}) is not under {location}"
