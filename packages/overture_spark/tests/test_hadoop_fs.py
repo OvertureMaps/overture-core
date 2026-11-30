@@ -116,21 +116,32 @@ def test_copy_local_file_resolves_relative_path_from_python_working_directory(
     assert dest.read_bytes() == b"contents"
 
 
-def test_copy_local_file_uses_s3a_destination():
+@pytest.mark.parametrize("source_kind", ["missing", "directory"])
+def test_copy_local_file_rejects_non_files(tmp_path: Path, source_kind: str):
+    source = tmp_path / "source"
+    if source_kind == "directory":
+        source.mkdir()
+
+    with pytest.raises(FileNotFoundError, match=f"No local file at {source}"):
+        copy_local_file(None, str(source), str(tmp_path / "dest"))
+
+
+def test_copy_local_file_uses_s3a_destination(tmp_path: Path):
     spark = MagicMock(name="spark")
     destination_path = MagicMock(name="destination path")
-    source_path = MagicMock(name="source path")
+    local_file = tmp_path / "source"
+    local_file.write_bytes(b"contents")
     hadoop_path = spark._jvm.org.apache.hadoop.fs.Path
-    hadoop_path.side_effect = [destination_path, source_path]
+    hadoop_path.side_effect = [destination_path, "local source path"]
 
-    copy_local_file(spark, "/local/source", "s3://bkt/tmp/x")
+    copy_local_file(spark, str(local_file), "s3://bkt/tmp/x")
 
     assert hadoop_path.call_args_list == [
         call("s3a://bkt/tmp/x"),
-        call("/local/source"),
+        call(str(local_file)),
     ]
     destination_path.getFileSystem.return_value.copyFromLocalFile.assert_called_once_with(
-        False, True, source_path, destination_path
+        False, True, "local source path", destination_path
     )
 
 

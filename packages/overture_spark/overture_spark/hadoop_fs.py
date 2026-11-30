@@ -62,9 +62,14 @@ def copy_local_file(spark: SparkSession, local_path: str, uri: str) -> None:
     A relative ``local_path`` is resolved against the driver's working
     directory. If ``uri`` is an existing directory, Hadoop copies the file
     inside it rather than replacing the directory.
+
+    A missing path or directory raises ``FileNotFoundError``.
     """
+    local_path = os.path.abspath(local_path)
+    if not os.path.isfile(local_path):
+        raise FileNotFoundError(f"No local file at {local_path}")
     path, fs = _path_and_fs(spark, uri)
-    source = spark._jvm.org.apache.hadoop.fs.Path(os.path.abspath(local_path))
+    source = spark._jvm.org.apache.hadoop.fs.Path(local_path)
     fs.copyFromLocalFile(False, True, source, path)
 
 
