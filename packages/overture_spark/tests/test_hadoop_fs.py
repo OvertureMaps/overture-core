@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
 from overture_spark.hadoop_fs import (
+    copy_local_file,
     delete_prefix,
+    file_size,
     list_files,
     read_json,
     read_text,
@@ -74,6 +76,62 @@ def test_read_json_parses_read_text(monkeypatch):
     )
 
     assert read_json(None, "s3://b/k.json") == {"uri": "s3://b/k.json"}
+
+
+@pytest.mark.spark
+@needs_spark
+def test_file_size_in_bytes(spark, tmp_path: Path):
+    f = tmp_path / "input.txt"
+    f.write_text("ü", encoding="utf-8")
+
+    assert file_size(spark, str(f)) == 2
+
+
+@pytest.mark.spark
+@needs_spark
+def test_copy_local_file(spark, tmp_path: Path):
+    source = tmp_path / "source"
+    dest = tmp_path / "dest"
+    source.write_bytes(b"\xff\x00\x01")
+    dest.write_bytes(b"longer original")
+
+    copy_local_file(spark, str(source), str(dest))
+
+    assert dest.read_bytes() == b"\xff\x00\x01"
+    assert source.read_bytes() == b"\xff\x00\x01"
+
+
+@pytest.mark.spark
+@needs_spark
+def test_copy_local_file_resolves_relative_path_from_python_working_directory(
+    spark, tmp_path: Path, monkeypatch
+):
+    source = tmp_path / "source file"
+    dest = tmp_path / "dest"
+    source.write_bytes(b"contents")
+    monkeypatch.chdir(tmp_path)
+
+    copy_local_file(spark, "source file", str(dest))
+
+    assert dest.read_bytes() == b"contents"
+
+
+def test_copy_local_file_uses_s3a_destination():
+    spark = MagicMock(name="spark")
+    destination_path = MagicMock(name="destination path")
+    source_path = MagicMock(name="source path")
+    hadoop_path = spark._jvm.org.apache.hadoop.fs.Path
+    hadoop_path.side_effect = [destination_path, source_path]
+
+    copy_local_file(spark, "/local/source", "s3://bkt/tmp/x")
+
+    assert hadoop_path.call_args_list == [
+        call("s3a://bkt/tmp/x"),
+        call("/local/source"),
+    ]
+    destination_path.getFileSystem.return_value.copyFromLocalFile.assert_called_once_with(
+        False, True, source_path, destination_path
+    )
 
 
 @pytest.mark.spark
@@ -162,7 +220,13 @@ def test_delete_prefix_is_recursive_and_tolerates_missing(spark, tmp_path: Path)
 
 @pytest.mark.parametrize(
     "op",
-    [read_text, list_files, delete_prefix, lambda s, u: write_text(s, u, "")],
+    [
+        read_text,
+        file_size,
+        list_files,
+        delete_prefix,
+        lambda s, u: write_text(s, u, ""),
+    ],
 )
 @pytest.mark.parametrize(
     ("uri", "expected"),
