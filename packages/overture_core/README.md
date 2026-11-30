@@ -55,7 +55,7 @@ covers it; only add a new row/module when nothing existing fits.
 | `deflate64` | Letting the stdlib `zipfile` read Deflate64 (method 9) archives, such as Windows-built vendor zips, which it otherwise rejects. Patches `zipfile` process-wide. |
 | `bbox` | Validating and safely rendering an optional bounding-box string param ("min_lon,min_lat,max_lon,max_lat", `''` = full planet), shared by any entry point that accepts one. |
 | `test_area` | Validating an optional test-area string param (a bbox or a `POLYGON` / `MULTIPOLYGON` WKT, `''` = full planet) that scopes a dev or test run to a region, and deriving its envelope and polygon WKT, shared by any entry point that accepts one. |
-| `stac` | STAC catalog reads/writes and the jobs that publish them (see [Jobs](#jobs)). |
+| `stac` | STAC catalog reads/writes and the jobs that publish them (see [Jobs](#jobs)). `stac.baseline_release.resolve_baseline_release` picks the public release a pipeline run compares against: a pinned release, else the one the STAC catalog marks as latest, else (only when the caller allows it) the newest in the release bucket. |
 | `data` | Describing a data location and its sync configuration, independent of the mechanism used to move it. |
 | `docs` | Automating docs-repo updates for a release, via a GitHub App. |
 | `artifacts` | The `MetadataArtifact` base for files derived from a bundle's `metadata.json`, the tree-search helpers they use, and a registry that other packages add their artifacts to. This package registers none. |
