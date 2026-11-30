@@ -1,4 +1,4 @@
-"""Tests for choosing the release a pipeline run compares against."""
+"""Tests for resolving which public release to use."""
 
 from __future__ import annotations
 
@@ -10,14 +10,14 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from overture_core.stac import baseline_release
-from overture_core.stac.baseline_release import (
-    BaselineRelease,
+from overture_core.stac import release as release_module
+from overture_core.stac.release import (
+    ResolvedRelease,
     ReleaseNotFoundError,
     StacCatalogError,
     StacUnavailableError,
     read_latest_release_field_from_stac,
-    resolve_baseline_release,
+    resolve_release,
 )
 
 BUCKET = "releases"
@@ -50,7 +50,7 @@ def stac(monkeypatch):
             return result
 
         monkeypatch.setattr(
-            baseline_release, "read_latest_release_field_from_stac", _read
+            release_module, "read_latest_release_field_from_stac", _read
         )
         return hrefs
 
@@ -86,30 +86,28 @@ def serve():
         server.server_close()
 
 
-class TestResolveBaselineRelease:
+class TestResolveResolvedRelease:
     def test_uses_the_stac_latest_release(self, bucket, stac):
         stac("2026-11-18.0")
 
-        assert resolve_baseline_release(BUCKET, client=bucket) == BaselineRelease(
+        assert resolve_release(BUCKET, client=bucket) == ResolvedRelease(
             release="2026-11-18.0",
             source="stac",
             uri="s3://releases/release/2026-11-18.0",
         )
 
-    def test_override_wins_and_skips_stac(self, bucket, stac):
+    def test_pinned_release_wins_and_skips_stac(self, bucket, stac):
         stac(AssertionError("STAC must not be read"))
 
-        result = resolve_baseline_release(
-            BUCKET, override="2026-10-21.0", client=bucket
-        )
+        result = resolve_release(BUCKET, pinned="2026-10-21.0", client=bucket)
 
-        assert (result.release, result.source) == ("2026-10-21.0", "override")
+        assert (result.release, result.source) == ("2026-10-21.0", "pinned")
 
-    @pytest.mark.parametrize("override", [None, "", "latest", "LATEST"])
-    def test_empty_or_latest_override_means_no_override(self, bucket, stac, override):
+    @pytest.mark.parametrize("pinned", [None, "", "latest", "LATEST"])
+    def test_empty_or_latest_means_nothing_is_pinned(self, bucket, stac, pinned):
         stac("2026-11-18.0")
 
-        result = resolve_baseline_release(BUCKET, override=override, client=bucket)
+        result = resolve_release(BUCKET, pinned=pinned, client=bucket)
 
         assert result.source == "stac"
 
@@ -117,31 +115,29 @@ class TestResolveBaselineRelease:
         stac(StacUnavailableError("down"))
 
         with pytest.raises(StacUnavailableError):
-            resolve_baseline_release(BUCKET, client=bucket)
+            resolve_release(BUCKET, client=bucket)
 
     def test_stac_outage_falls_back_to_newest_release_in_bucket(self, bucket, stac):
         stac(StacUnavailableError("down"))
 
-        result = resolve_baseline_release(
-            BUCKET, allow_bucket_fallback=True, client=bucket
-        )
+        result = resolve_release(BUCKET, allow_bucket_fallback=True, client=bucket)
 
-        assert (result.release, result.source) == ("2026-11-18.0", "bucket_listing")
+        assert (result.release, result.source) == ("2026-11-18.0", "bucket")
 
     def test_broken_catalog_never_falls_back(self, bucket, stac):
         stac(StacCatalogError("no latest"))
 
         with pytest.raises(StacCatalogError):
-            resolve_baseline_release(BUCKET, allow_bucket_fallback=True, client=bucket)
+            resolve_release(BUCKET, allow_bucket_fallback=True, client=bucket)
 
-    @pytest.mark.parametrize("override", ["2026-12-16.0", "2026-11-18", None])
-    def test_release_missing_from_bucket_raises(self, bucket, stac, override):
-        # Covers an override, a prefix of a real release, and a STAC release
+    @pytest.mark.parametrize("pinned", ["2026-12-16.0", "2026-11-18", None])
+    def test_release_missing_from_bucket_raises(self, bucket, stac, pinned):
+        # Covers a pinned release, a prefix of a real release, and a STAC release
         # that has not reached this bucket.
         stac("2026-12-16.0")
 
         with pytest.raises(ReleaseNotFoundError, match="is not under"):
-            resolve_baseline_release(BUCKET, override=override, client=bucket)
+            resolve_release(BUCKET, pinned=pinned, client=bucket)
 
     @pytest.mark.parametrize("prefix", ["release/", ""])
     def test_fallback_ignores_folders_that_are_not_releases(self, bucket, stac, prefix):
@@ -151,7 +147,7 @@ class TestResolveBaselineRelease:
             bucket.put_object(Bucket=BUCKET, Key=key, Body=b"x")
         stac(StacUnavailableError("down"))
 
-        result = resolve_baseline_release(
+        result = resolve_release(
             BUCKET, allow_bucket_fallback=True, prefix=prefix, client=bucket
         )
 
@@ -165,7 +161,7 @@ class TestResolveBaselineRelease:
         stac(StacUnavailableError("down"))
 
         with pytest.raises(ReleaseNotFoundError, match="No release found"):
-            resolve_baseline_release(BUCKET, allow_bucket_fallback=True, client=moto_s3)
+            resolve_release(BUCKET, allow_bucket_fallback=True, client=moto_s3)
 
     @pytest.mark.parametrize(
         ("prefix", "key", "uri"),
@@ -190,7 +186,7 @@ class TestResolveBaselineRelease:
         bucket.put_object(Bucket=BUCKET, Key=key, Body=b"x")
         stac("2026-12-16.0")
 
-        result = resolve_baseline_release(BUCKET, prefix=prefix, client=bucket)
+        result = resolve_release(BUCKET, prefix=prefix, client=bucket)
 
         assert result.uri == uri
 
@@ -203,7 +199,7 @@ class TestResolveBaselineRelease:
             lambda *a, **k: pytest.fail("a new S3 client was created"),
         )
 
-        resolve_baseline_release(BUCKET, root_href="https://stac.test", client=bucket)
+        resolve_release(BUCKET, root_href="https://stac.test", client=bucket)
 
         assert hrefs == ["https://stac.test"]
 

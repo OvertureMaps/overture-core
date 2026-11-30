@@ -1,8 +1,8 @@
-"""Choosing the public Overture release a pipeline run compares against.
+"""Resolving which public Overture release to use.
 
-A run that diffs new data against "the last release" has to settle on one
-release and use it throughout. `resolve_baseline_release` makes that choice
-and says where it came from, so the caller can record it.
+A caller that needs "the latest release" has to settle on one release and
+use it throughout. `resolve_release` makes that choice and says where it
+came from, so the caller can record it.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import Any, Literal
 from overture_core.cloud.aws.object import list_common_prefixes
 from overture_core.stac.catalog import PROD_ROOT_HREF
 
-BaselineSource = Literal["override", "stac", "bucket_listing"]
+ReleaseSource = Literal["pinned", "stac", "bucket"]
 
 RELEASE_PREFIX = "release/"
 _RELEASE_NAME = re.compile(r"\d{4}-\d{2}-\d{2}\.\d+")
@@ -44,11 +44,11 @@ class ReleaseNotFoundError(LookupError):
 
 
 @dataclass(frozen=True)
-class BaselineRelease:
-    """The release a run compares against and where its name came from."""
+class ResolvedRelease:
+    """The release that was chosen and where its name came from."""
 
     release: str
-    source: BaselineSource
+    source: ReleaseSource
     uri: str
     """S3 URI of the release root, e.g. ``s3://bucket/release/2026-03-18.0``."""
 
@@ -84,19 +84,19 @@ def read_latest_release_field_from_stac(
     return latest
 
 
-def resolve_baseline_release(
+def resolve_release(
     release_bucket: str,
     *,
-    override: str | None = None,
+    pinned: str | None = None,
     allow_bucket_fallback: bool = False,
     root_href: str = PROD_ROOT_HREF,
     prefix: str = RELEASE_PREFIX,
     client: Any = None,
-) -> BaselineRelease:
-    """Choose the release a run compares against, in a fixed order.
+) -> ResolvedRelease:
+    """Choose a public release, in a fixed order.
 
-    1. *override*, a release name such as ``2026-04-15.0``. Empty, ``None``
-       and ``"latest"`` (any case) mean no override.
+    1. *pinned*, a release name such as ``2026-04-15.0``. Empty, ``None``
+       and ``"latest"`` (any case) mean nothing is pinned.
     2. The release the STAC catalog at *root_href* marks as latest. The
        catalog is only updated once a release is fully published, so unlike
        a bucket listing it never names a half-copied release.
@@ -122,8 +122,8 @@ def resolve_baseline_release(
     """
     prefix = prefix.strip("/")
     prefix = f"{prefix}/" if prefix else ""
-    release = override if override and override.lower() != "latest" else None
-    source: BaselineSource = "override"
+    release = pinned if pinned and pinned.lower() != "latest" else None
+    source: ReleaseSource = "pinned"
     if release is None:
         try:
             release = read_latest_release_field_from_stac(root_href)
@@ -131,7 +131,7 @@ def resolve_baseline_release(
         except StacUnavailableError:
             if not allow_bucket_fallback:
                 raise
-            source = "bucket_listing"
+            source = "bucket"
 
     available = list_common_prefixes(release_bucket, prefix, client=client)
     location = f"s3://{release_bucket}/{prefix}"
@@ -146,4 +146,4 @@ def resolve_baseline_release(
         raise ReleaseNotFoundError(
             f"Release '{release}' (from {source}) is not under {location}"
         )
-    return BaselineRelease(release=release, source=source, uri=f"{location}{release}")
+    return ResolvedRelease(release=release, source=source, uri=f"{location}{release}")
