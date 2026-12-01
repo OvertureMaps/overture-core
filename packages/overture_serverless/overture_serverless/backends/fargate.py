@@ -260,9 +260,7 @@ def fargate_task_group(
             retry or rerun of the Airflow task first looks for an ECS task
             already launched for the same task instance (matched by
             ``startedBy``) and reattaches to it instead of launching a
-            duplicate container. The Airflow worker role then needs
-            ``ecs:ListTasks`` on the cluster, even on the first attempt; set
-            ``reattach=False`` to skip the lookup.
+            duplicate container.
     """
     resolved_cpu, resolved_memory = _resolve_cpu_memory(size, cpu, memory)
 
@@ -556,9 +554,7 @@ def serverless_python_task_group(
             already launched for the same task instance (matched by
             ``startedBy``) and reattaches to it instead of launching a
             duplicate container. A fresh launch still mints a new
-            CodeArtifact token; a reattach does not need one. The Airflow
-            worker role needs ``ecs:ListTasks`` on the cluster, even on the
-            first attempt; set ``reattach=False`` to skip the lookup.
+            CodeArtifact token; a reattach does not need one.
     """
     family_suffix = "-".join(
         part.replace(".", "-") for part in (module_name, class_name, job_name) if part
