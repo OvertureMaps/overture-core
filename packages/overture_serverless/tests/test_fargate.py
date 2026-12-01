@@ -408,6 +408,26 @@ def test_generic_run_operator_factory_receives_assembled_kwargs():
     assert run.retries == 3
 
 
+def test_generic_reattach_defaults_to_true():
+    assert _run_operator_of(_build_generic_task_group()).reattach is True
+
+
+def test_generic_reattach_can_be_disabled():
+    tg = _build_generic_task_group(reattach=False)
+    assert _run_operator_of(tg).reattach is False
+
+
+def test_python_flavor_reattach_defaults_to_true_on_codeartifact_operator():
+    run = _run_operator_of(_build_task_group())
+    assert isinstance(run, _CodeArtifactPipIndexUrlEcsOperator)
+    assert run.reattach is True
+
+
+def test_python_flavor_reattach_can_be_disabled():
+    run = _run_operator_of(_build_task_group(reattach=False))
+    assert run.reattach is False
+
+
 def _make_run_operator(**overrides) -> _CodeArtifactPipIndexUrlEcsOperator:
     kwargs = dict(
         task_id="execute_job",

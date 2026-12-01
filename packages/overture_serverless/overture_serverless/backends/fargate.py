@@ -173,6 +173,7 @@ def fargate_task_group(
     awslogs_stream_prefix: str | None = None,
     output_path: str | None = None,
     run_operator_factory: "Callable[..., Any] | None" = None,
+    reattach: bool = True,
 ):
     """Run any container image on AWS ECS Fargate as a register -> run ->
     teardown Airflow task group.
@@ -255,6 +256,11 @@ def fargate_task_group(
             Called with the fully assembled ``EcsRunTaskOperator`` keyword
             arguments and must return the run operator. Defaults to
             ``EcsRunTaskOperator`` itself.
+        reattach: Passed to the run operator. When ``True`` (default), a
+            retry or rerun of the Airflow task first looks for an ECS task
+            already launched for the same task instance (matched by
+            ``startedBy``) and reattaches to it instead of launching a
+            duplicate container.
     """
     resolved_cpu, resolved_memory = _resolve_cpu_memory(size, cpu, memory)
 
@@ -332,6 +338,7 @@ def fargate_task_group(
             awslogs_stream_prefix=stream_prefix,
             do_xcom_push=True,
             retries=retries,
+            reattach=reattach,
         )
 
         chain(
@@ -456,6 +463,7 @@ def serverless_python_task_group(
     codeartifact_domain: str = "overture-pypi",
     codeartifact_repo: str = "overture",
     output_path: str | None = None,
+    reattach: bool = True,
 ):
     """Run a Python job on the AWS ECS Fargate serverless backend.
 
@@ -538,6 +546,12 @@ def serverless_python_task_group(
         output_path: Forwarded to ``ecs_task_builder_factory`` so an
             injected builder can record container image provenance; this
             module does not interpret it itself.
+        reattach: Passed to the run operator. When ``True`` (default), a
+            retry or rerun of the Airflow task first looks for an ECS task
+            already launched for the same task instance (matched by
+            ``startedBy``) and reattaches to it instead of launching a
+            duplicate container. A fresh launch still mints a new
+            CodeArtifact token.
     """
     family_suffix = "-".join(
         part.replace(".", "-") for part in (module_name, class_name, job_name) if part
@@ -580,6 +594,7 @@ def serverless_python_task_group(
         awslogs_stream_prefix=f"serverless-python/{group_id}",
         output_path=output_path,
         run_operator_factory=_build_run_operator,
+        reattach=reattach,
     )
 
 
