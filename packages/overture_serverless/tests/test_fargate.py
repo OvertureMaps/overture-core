@@ -408,6 +408,26 @@ def test_generic_run_operator_factory_receives_assembled_kwargs():
     assert run.retries == 3
 
 
+def test_generic_reattach_defaults_to_true():
+    assert _run_operator_of(_build_generic_task_group()).reattach is True
+
+
+def test_generic_reattach_can_be_disabled():
+    tg = _build_generic_task_group(reattach=False)
+    assert _run_operator_of(tg).reattach is False
+
+
+def test_python_flavor_reattach_defaults_to_true_on_codeartifact_operator():
+    run = _run_operator_of(_build_task_group())
+    assert isinstance(run, _CodeArtifactPipIndexUrlEcsOperator)
+    assert run.reattach is True
+
+
+def test_python_flavor_reattach_can_be_disabled():
+    run = _run_operator_of(_build_task_group(reattach=False))
+    assert run.reattach is False
+
+
 def _make_run_operator(**overrides) -> _CodeArtifactPipIndexUrlEcsOperator:
     kwargs = dict(
         task_id="execute_job",
@@ -444,13 +464,13 @@ def test_execute_injects_masked_pip_index_url(mock_boto_client):
 
     op = _make_run_operator()
     with patch(
-        "airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator.execute",
+        "airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator._start_task",
         return_value="done",
-    ) as mock_super_execute:
-        result = op.execute(context={})
+    ) as mock_super_start:
+        result = op._start_task()
 
     assert result == "done"
-    mock_super_execute.assert_called_once()
+    mock_super_start.assert_called_once()
     [container] = op.overrides["containerOverrides"]
     env_by_name = {e["name"]: e["value"] for e in container["environment"]}
     assert env_by_name["PIP_INDEX_URL"].startswith("https://aws:super-secret-token@")
@@ -474,10 +494,10 @@ def test_execute_serializes_non_string_env_values(mock_boto_client):
         }
     )
     with patch(
-        "airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator.execute",
+        "airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator._start_task",
         return_value=None,
     ):
-        op.execute(context={})
+        op._start_task()
 
     [container] = op.overrides["containerOverrides"]
     some_dict_value = next(
@@ -501,10 +521,10 @@ def test_execute_ignores_containers_with_other_names(mock_boto_client):
         }
     )
     with patch(
-        "airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator.execute",
+        "airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator._start_task",
         return_value=None,
     ):
-        op.execute(context={})
+        op._start_task()
 
     sidecar, runner = op.overrides["containerOverrides"]
     assert sidecar["environment"] == []
@@ -521,7 +541,7 @@ def test_execute_raises_when_target_container_missing(mock_boto_client):
         overrides={"containerOverrides": [{"name": "sidecar", "environment": []}]}
     )
     with pytest.raises(ValueError, match="not found in containerOverrides"):
-        op.execute(context={})
+        op._start_task()
 
 
 @patch("boto3.client")
@@ -535,11 +555,11 @@ def test_execute_replaces_stale_pip_index_url_on_retry(mock_boto_client):
 
     op = _make_run_operator()
     with patch(
-        "airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator.execute",
+        "airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator._start_task",
         return_value=None,
     ):
-        op.execute(context={})  # first attempt
-        op.execute(context={})  # simulated retry, same operator instance
+        op._start_task()  # first attempt
+        op._start_task()  # simulated retry, same operator instance
 
     [container] = op.overrides["containerOverrides"]
     pip_index_urls = [
@@ -549,13 +569,42 @@ def test_execute_replaces_stale_pip_index_url_on_retry(mock_boto_client):
     assert "second-token" in pip_index_urls[0]
 
 
+@patch("boto3.client")
+def test_reattach_skips_codeartifact_token_fetch(mock_boto_client):
+    mock_boto_client.return_value.get_authorization_token.side_effect = RuntimeError(
+        "CodeArtifact unavailable"
+    )
+    op = _make_run_operator(reattach=True)
+    ti = MagicMock(dag_id="d", task_id="t", run_id="r", map_index=-1)
+    with (
+        patch.object(
+            EcsRunTaskOperator,
+            "_try_reattach_task",
+            side_effect=lambda started_by: setattr(op, "arn", "arn:running"),
+        ),
+        patch.object(EcsRunTaskOperator, "_start_task") as mock_start,
+        patch.object(EcsRunTaskOperator, "_wait_for_task_ended"),
+        patch.object(EcsRunTaskOperator, "_after_execution"),
+    ):
+        op.execute(context={"ti": ti})
+
+    mock_boto_client.return_value.get_authorization_token.assert_not_called()
+    mock_start.assert_not_called()
+
+
 def test_start_task_logs_job_console_url(caplog):
     op = _make_run_operator()
     op.cluster = "overture-python-runner"
-    with patch(
-        "airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator._start_task",
-        return_value="started",
+    with (
+        patch("boto3.client") as mock_boto_client,
+        patch(
+            "airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator._start_task",
+            return_value="started",
+        ),
     ):
+        mock_boto_client.return_value.get_authorization_token.return_value = {
+            "authorizationToken": "tok"
+        }
         op.arn = "arn:aws:ecs:us-west-2:123456789012:task/overture-python-runner/abc123"
         with caplog.at_level("INFO"):
             result = op._start_task()
@@ -566,10 +615,16 @@ def test_start_task_logs_job_console_url(caplog):
 
 def test_start_task_skips_log_when_no_arn():
     op = _make_run_operator()
-    with patch(
-        "airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator._start_task",
-        return_value="started",
+    with (
+        patch("boto3.client") as mock_boto_client,
+        patch(
+            "airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator._start_task",
+            return_value="started",
+        ),
     ):
+        mock_boto_client.return_value.get_authorization_token.return_value = {
+            "authorizationToken": "tok"
+        }
         op.arn = None
         result = op._start_task()
 

@@ -35,7 +35,7 @@ Task pipeline::
   injected ``ecs_task_builder_factory`` and manage the ephemeral Fargate task
   definition.
 - In the Python flavor, ``execute_job`` fetches a short-lived CodeArtifact
-  auth token inside the operator's ``execute()`` and injects a fully-formed
+  auth token when the operator launches a new task and injects a fully-formed
   ``PIP_INDEX_URL`` into ``containerOverrides`` in memory before calling ECS
   ``RunTask``. The token never lands in XCom, task logs, or the metadata DB.
 """
@@ -173,6 +173,7 @@ def fargate_task_group(
     awslogs_stream_prefix: str | None = None,
     output_path: str | None = None,
     run_operator_factory: "Callable[..., Any] | None" = None,
+    reattach: bool = True,
 ):
     """Run any container image on AWS ECS Fargate as a register -> run ->
     teardown Airflow task group.
@@ -255,6 +256,11 @@ def fargate_task_group(
             Called with the fully assembled ``EcsRunTaskOperator`` keyword
             arguments and must return the run operator. Defaults to
             ``EcsRunTaskOperator`` itself.
+        reattach: Passed to the run operator. When ``True`` (default), a
+            retry or rerun of the Airflow task first looks for an ECS task
+            already launched for the same task instance (matched by
+            ``startedBy``) and reattaches to it instead of launching a
+            duplicate container.
     """
     resolved_cpu, resolved_memory = _resolve_cpu_memory(size, cpu, memory)
 
@@ -332,6 +338,7 @@ def fargate_task_group(
             awslogs_stream_prefix=stream_prefix,
             do_xcom_push=True,
             retries=retries,
+            reattach=reattach,
         )
 
         chain(
@@ -345,7 +352,7 @@ def fargate_task_group(
 
 class _CodeArtifactPipIndexUrlEcsOperator(EcsRunTaskOperator):
     """``EcsRunTaskOperator`` that mints a CodeArtifact-backed
-    ``PIP_INDEX_URL`` inside ``execute()`` and injects it into
+    ``PIP_INDEX_URL`` inside ``_start_task()`` and injects it into
     ``containerOverrides`` in memory just before submitting to ECS.
 
     The token is registered with Airflow's secrets masker so it is redacted
@@ -370,7 +377,7 @@ class _CodeArtifactPipIndexUrlEcsOperator(EcsRunTaskOperator):
         self._ca_region = codeartifact_region
         self._target_container_name = target_container_name
 
-    def execute(self, context):
+    def _inject_pip_index_url(self) -> None:
         import boto3
 
         ca = boto3.client("codeartifact", region_name=self._ca_region)
@@ -402,15 +409,18 @@ class _CodeArtifactPipIndexUrlEcsOperator(EcsRunTaskOperator):
         for env in environment:
             if not isinstance(env.get("value"), str):
                 env["value"] = json.dumps(env["value"])
-        # Retries re-run execute() on the same operator instance, so drop any
+        # Retries re-run _start_task() on the same operator instance, so drop any
         # PIP_INDEX_URL this method injected on a prior attempt before adding
         # the freshly minted one -- otherwise the container sees duplicate,
         # increasingly stale entries.
         environment[:] = [e for e in environment if e.get("name") != "PIP_INDEX_URL"]
         environment.append({"name": "PIP_INDEX_URL", "value": pip_index_url})
-        return super().execute(context)
 
     def _start_task(self):
+        # Only a fresh launch needs a token: when ``reattach`` finds a running
+        # task, ``_start_task`` is skipped, so a CodeArtifact outage cannot
+        # block reconnecting to it.
+        self._inject_pip_index_url()
         # Superclass populates self.arn after the RunTask call. Emit a
         # clickable console URL as soon as the task ID is known so
         # engineers can jump straight from Airflow logs to the running
@@ -456,6 +466,7 @@ def serverless_python_task_group(
     codeartifact_domain: str = "overture-pypi",
     codeartifact_repo: str = "overture",
     output_path: str | None = None,
+    reattach: bool = True,
 ):
     """Run a Python job on the AWS ECS Fargate serverless backend.
 
@@ -538,6 +549,12 @@ def serverless_python_task_group(
         output_path: Forwarded to ``ecs_task_builder_factory`` so an
             injected builder can record container image provenance; this
             module does not interpret it itself.
+        reattach: Passed to the run operator. When ``True`` (default), a
+            retry or rerun of the Airflow task first looks for an ECS task
+            already launched for the same task instance (matched by
+            ``startedBy``) and reattaches to it instead of launching a
+            duplicate container. A fresh launch still mints a new
+            CodeArtifact token; a reattach does not need one.
     """
     family_suffix = "-".join(
         part.replace(".", "-") for part in (module_name, class_name, job_name) if part
@@ -580,6 +597,7 @@ def serverless_python_task_group(
         awslogs_stream_prefix=f"serverless-python/{group_id}",
         output_path=output_path,
         run_operator_factory=_build_run_operator,
+        reattach=reattach,
     )
 
 
