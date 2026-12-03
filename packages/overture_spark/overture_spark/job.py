@@ -269,8 +269,11 @@ class SparkSedonaJob(ABC):
         return self.result
 
     def get_param(
-        self, param_name: str, default_value: str = None, is_required: bool = True
-    ) -> str:
+        self,
+        param_name: str,
+        default_value: str | None = None,
+        is_required: bool = True,
+    ) -> str | None:
         """Return the param, or default_value when it is unset (see is_unset).
 
         Raises MissingParameterError when a required param and its default
