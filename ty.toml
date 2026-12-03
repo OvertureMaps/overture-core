@@ -1,0 +1,5 @@
+# Shared ty config; pass with `--config-file ty.toml --project packages/<pkg>`.
+# Existing diagnostics are downgraded to warnings so CI doesn't block on the
+# backlog. Promote individual rules to "error" as each one reaches zero.
+[rules]
+all = "warn"
