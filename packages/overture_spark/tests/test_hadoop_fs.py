@@ -75,7 +75,9 @@ def test_read_json_parses_read_text(monkeypatch):
         "overture_spark.hadoop_fs.read_text", lambda spark, uri: '{"uri": "%s"}' % uri
     )
 
-    assert read_json(None, "s3://b/k.json")  # ty: ignore[invalid-argument-type] == {"uri": "s3://b/k.json"}
+    assert read_json(None, "s3://b/k.json") == {  # ty: ignore[invalid-argument-type]
+        "uri": "s3://b/k.json"
+    }
 
 
 @pytest.mark.spark

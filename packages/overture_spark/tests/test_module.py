@@ -15,7 +15,6 @@ try:
     import boto3
     import pyspark  # noqa: F401
     from moto import mock_aws
-    from moto.core import set_initial_no_auth_action_count
     from moto.server import ThreadedMotoServer
     from sedona.spark import KryoSerializer, SedonaKryoRegistrator
 except ImportError:
@@ -29,12 +28,6 @@ except ImportError:
         """No-op stand-in so @mock_aws still defines cleanly when moto isn't
         installed; the class-level skipif below skips the test itself
         before this ever runs."""
-        return fn
-
-    def set_initial_no_auth_action_count(fn):
-        """No-op stand-in so the decorated method still defines cleanly when
-        moto[server] isn't installed; the class-level skipif below skips the
-        test itself before this ever runs."""
         return fn
 
 
@@ -484,7 +477,6 @@ class TestMockS3NoAuth(unittest.TestCase):
         self.spark.stop()
         self.motoServer.stop()
 
-    @set_initial_no_auth_action_count  # ty: ignore[invalid-argument-type]  # disables authentication
     @mock_aws
     def testS3AccessFromSpark(self):
         s3_client = boto3.client(

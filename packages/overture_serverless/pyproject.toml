@@ -36,6 +36,7 @@ Issues = "https://github.com/OvertureMaps/overture-core/issues"
 fargate = [
     "apache-airflow>=2.9,<3",
     "apache-airflow-providers-amazon>=8.13.0,<10",
+    "typing_extensions>=4.4.0",
 ]
 dev = [
     "pytest>=9.1.1",

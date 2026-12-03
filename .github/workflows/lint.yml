@@ -46,10 +46,14 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - name: Install package
-        run: uv sync --extra dev
+        run: uv sync --all-extras
         working-directory: packages/${{ matrix.package }}
       - name: ty check
-        run: uv run ty check --project packages/${{ matrix.package }} --config-file ty.toml --python packages/${{ matrix.package }}/.venv
+        # PACKAGE is passed as an env var, not interpolated into the script
+        # (zizmor template-injection audit).
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: uv run ty check --project "packages/$PACKAGE" --config-file ty.toml --python "packages/$PACKAGE/.venv"
 
   # Rollup status job - require this in branch protection
   rollup-lint-status:
