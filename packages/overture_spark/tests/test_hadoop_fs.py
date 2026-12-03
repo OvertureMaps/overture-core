@@ -75,7 +75,7 @@ def test_read_json_parses_read_text(monkeypatch):
         "overture_spark.hadoop_fs.read_text", lambda spark, uri: '{"uri": "%s"}' % uri
     )
 
-    assert read_json(None, "s3://b/k.json") == {"uri": "s3://b/k.json"}
+    assert read_json(None, "s3://b/k.json")  # ty: ignore[invalid-argument-type] == {"uri": "s3://b/k.json"}
 
 
 @pytest.mark.spark
@@ -123,7 +123,7 @@ def test_copy_local_file_rejects_non_files(tmp_path: Path, source_kind: str):
         source.mkdir()
 
     with pytest.raises(FileNotFoundError, match=f"No local file at {source}"):
-        copy_local_file(None, str(source), str(tmp_path / "dest"))
+        copy_local_file(None, str(source), str(tmp_path / "dest"))  # ty: ignore[invalid-argument-type]
 
 
 def test_copy_local_file_uses_s3a_destination(tmp_path: Path):

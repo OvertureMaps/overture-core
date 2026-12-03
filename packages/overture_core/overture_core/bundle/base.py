@@ -282,7 +282,9 @@ class Bundle:
                     f"{cls.__name__} has no partition(s) {unknown}; "
                     f"expected {list(cls.PARTITION_KEYS)}"
                 )
-            values = {key: partitions.get(key, "") for key in cls.PARTITION_KEYS}
+            values: dict[str, Any] = {
+                key: partitions.get(key, "") for key in cls.PARTITION_KEYS
+            }
             bundle = cls(bucket=bucket, root_path=root_path, namespace="", **values)
         return _with_store(bundle, store)
 
@@ -1262,13 +1264,13 @@ class Bundle:
         prefix = f"{root}/provider={provider}/"
         keys = cls.PARTITION_KEYS[1:]
 
-        best: dict[str, dict[str, str]] = {}
+        best: dict[str, dict[str, Any]] = {}
         best_order: dict[str, tuple[_NaturalKey, ...]] = {}
         for key in _store_or_default(store).iter_keys(bucket, prefix):
             segments = key[len(prefix) :].split("/")
             if len(segments) != len(keys) + 1 or segments[-1] != SUCCESS.name:
                 continue
-            values: dict[str, str] = {}
+            values: dict[str, Any] = {}
             for name, segment in zip(keys, segments[:-1], strict=True):
                 seg_key, _, seg_value = segment.partition("=")
                 if seg_key != name or not seg_value:
@@ -1283,7 +1285,7 @@ class Bundle:
 
         return {
             resource: _with_store(
-                cls(provider=provider, bucket=bucket, namespace=namespace, **values),
+                cls(provider=provider, bucket=bucket, namespace=namespace, **values),  # ty: ignore[unknown-argument]
                 store,
             )
             for resource, values in best.items()

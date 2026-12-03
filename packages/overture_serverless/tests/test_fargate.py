@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -27,7 +28,7 @@ class _FakeEcsTaskBuilder:
     def __init__(self, **kwargs):
         self.kwargs = kwargs
         self.register_task_id = None
-        self.teardown_calls: list[dict] = []
+        self.teardown_calls: list[dict[str, Any]] = []
         _FakeEcsTaskBuilder.instances.append(self)
 
     def register(self, task_id: str = "register_task_definition"):
@@ -64,7 +65,7 @@ def _reset_fake_builder_instances():
 
 
 def _build_task_group(**overrides):
-    kwargs = dict(
+    kwargs: dict[str, Any] = dict(
         group_id="collection_job",
         module_name="overture_addresses.collect",
         class_name="CollectionJob",
@@ -87,7 +88,7 @@ def _build_task_group(**overrides):
 
 
 def _build_generic_task_group(**overrides):
-    kwargs = dict(
+    kwargs: dict[str, Any] = dict(
         group_id="diff_job",
         family="bundle-diff",
         image_uri="123456789012.dkr.ecr.us-west-2.amazonaws.com/overture-agent-runner:stable",
@@ -188,7 +189,7 @@ def test_ecs_cluster_and_log_group_default_to_overture_runner():
 
 
 def test_codeartifact_owner_is_required():
-    kwargs = dict(
+    kwargs: dict[str, Any] = dict(
         group_id="g",
         module_name="m",
         class_name="C",
@@ -394,7 +395,7 @@ def test_generic_sizing_validation_applies():
 
 
 def test_generic_run_operator_factory_receives_assembled_kwargs():
-    captured: dict = {}
+    captured: dict[str, Any] = {}
 
     def factory(**kwargs):
         captured.update(kwargs)
@@ -429,7 +430,7 @@ def test_python_flavor_reattach_can_be_disabled():
 
 
 def _make_run_operator(**overrides) -> _CodeArtifactPipIndexUrlEcsOperator:
-    kwargs = dict(
+    kwargs: dict[str, Any] = dict(
         task_id="execute_job",
         cluster="overture-python-runner",
         task_definition="fake-task-def",

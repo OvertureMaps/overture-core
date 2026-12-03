@@ -13,17 +13,21 @@ from __future__ import annotations
 
 import json
 import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from pyspark.sql import SparkSession
 
 
-def _path_and_fs(spark: SparkSession, uri: str):
+def _jvm(spark: SparkSession) -> Any:
+    return cast("Any", spark._jvm)
+
+
+def _path_and_fs(spark: SparkSession, uri: str) -> tuple[Any, Any]:
     if uri.startswith("s3://"):
         uri = "s3a://" + uri[len("s3://") :]
-    path = spark._jvm.org.apache.hadoop.fs.Path(uri)
-    return path, path.getFileSystem(spark._jsc.hadoopConfiguration())
+    path = _jvm(spark).org.apache.hadoop.fs.Path(uri)
+    return path, path.getFileSystem(cast("Any", spark._jsc).hadoopConfiguration())
 
 
 def read_text(spark: SparkSession, uri: str) -> str:
@@ -33,11 +37,11 @@ def read_text(spark: SparkSession, uri: str) -> str:
     ``java.io.FileNotFoundException``.
     """
     path, fs = _path_and_fs(spark, uri)
-    jvm = spark._jvm
+    jvm = _jvm(spark)
     buf = jvm.java.io.ByteArrayOutputStream()
     # close=True closes both streams, including on failure.
     jvm.org.apache.hadoop.io.IOUtils.copyBytes(fs.open(path), buf, 65536, True)
-    return buf.toString("UTF-8")
+    return cast("str", buf.toString("UTF-8"))
 
 
 def read_json(spark: SparkSession, uri: str) -> Any:
@@ -53,7 +57,7 @@ def file_size(spark: SparkSession, uri: str) -> int:
     depends on the Hadoop FileSystem and does not represent its contents.
     """
     path, fs = _path_and_fs(spark, uri)
-    return fs.getFileStatus(path).getLen()
+    return cast("int", fs.getFileStatus(path).getLen())
 
 
 def copy_local_file(spark: SparkSession, local_path: str, uri: str) -> None:
@@ -69,7 +73,7 @@ def copy_local_file(spark: SparkSession, local_path: str, uri: str) -> None:
     if not os.path.isfile(local_path):
         raise FileNotFoundError(f"No local file at {local_path}")
     path, fs = _path_and_fs(spark, uri)
-    source = spark._jvm.org.apache.hadoop.fs.Path(local_path)
+    source = _jvm(spark).org.apache.hadoop.fs.Path(local_path)
     fs.copyFromLocalFile(False, True, source, path)
 
 

@@ -135,6 +135,7 @@ class TestInMemoryBundleStore:
         before = dt.datetime.now(dt.timezone.utc)
         store.write("b", "k")
         stamp = store.last_modified("b", "k")
+        assert stamp is not None
         assert stamp.tzinfo is not None
         assert before <= stamp <= dt.datetime.now(dt.timezone.utc)
 

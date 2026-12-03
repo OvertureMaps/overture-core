@@ -5,6 +5,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import inflate64
@@ -15,12 +16,13 @@ from overture_core.deflate64 import ZIP_DEFLATE64, enable_zipfile_deflate64
 # Larger than the 64 KiB Deflate64 window and than one zipfile read chunk.
 PAYLOAD = b"".join(f"{i},NAD_r24,street {i % 97}\n".encode() for i in range(20_000))
 SMALL = b"<metadata/>"
+_zf: Any = zipfile
 
 
 @pytest.fixture(autouse=True)
 def _stock_zipfile(monkeypatch):
     """Start each test on stock ``zipfile`` and undo the process-wide patch after."""
-    monkeypatch.setattr(zipfile, "_get_decompressor", zipfile._get_decompressor)
+    monkeypatch.setattr(zipfile, "_get_decompressor", _zf._get_decompressor)
     monkeypatch.setattr(zipfile, "_overture_deflate64", False, raising=False)
 
 
@@ -42,7 +44,7 @@ def _write_deflate64_zip(path: Path, entries: dict[str, bytes]) -> None:
         assert compress_type == ZIP_DEFLATE64
         return _Deflate64Compressor()
 
-    orig_check = zipfile._check_compression
+    orig_check = _zf._check_compression
 
     def _check_compression(compress_type):
         if compress_type != ZIP_DEFLATE64:
@@ -98,34 +100,34 @@ def test_zipfile_still_reads_plain_deflate():
 
 def test_enable_is_idempotent():
     enable_zipfile_deflate64()
-    patched = zipfile._get_decompressor
-    assert zipfile._overture_deflate64 is True
+    patched = _zf._get_decompressor
+    assert _zf._overture_deflate64 is True
 
     enable_zipfile_deflate64()
 
-    assert zipfile._get_decompressor is patched
+    assert _zf._get_decompressor is patched
 
 
 def test_flag_set_by_another_copy_skips_patch(monkeypatch):
     # e.g. an older copy of this patch elsewhere in the process ran first.
     monkeypatch.setattr(zipfile, "_overture_deflate64", True)
-    stock = zipfile._get_decompressor
+    stock = _zf._get_decompressor
 
     enable_zipfile_deflate64()
 
-    assert zipfile._get_decompressor is stock
+    assert _zf._get_decompressor is stock
 
 
 def test_missing_extra_raises_and_leaves_zipfile_unpatched(monkeypatch):
     monkeypatch.setitem(sys.modules, "inflate64", None)
-    stock = zipfile._get_decompressor
+    stock = _zf._get_decompressor
 
     with pytest.raises(ImportError, match=r"overture-core\[compression\]") as info:
         enable_zipfile_deflate64()
 
     assert isinstance(info.value.__cause__, ModuleNotFoundError)
-    assert zipfile._get_decompressor is stock
-    assert zipfile._overture_deflate64 is False
+    assert _zf._get_decompressor is stock
+    assert _zf._overture_deflate64 is False
 
 
 def test_import_does_not_need_inflate64():

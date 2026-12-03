@@ -49,7 +49,7 @@ jobs:
         run: uv sync --extra dev
         working-directory: packages/${{ matrix.package }}
       - name: ty check
-        run: uv run ty check --project packages/${{ matrix.package }} --config-file ty.toml --exit-zero-on-warning
+        run: uv run ty check --project packages/${{ matrix.package }} --config-file ty.toml --python packages/${{ matrix.package }}/.venv
 
   # Rollup status job - require this in branch protection
   rollup-lint-status:

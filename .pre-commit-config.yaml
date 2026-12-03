@@ -13,19 +13,19 @@ repos:
         types_or: [python, pyi]
       - id: ty-overture-core
         name: ty (overture_core)
-        entry: uv run ty check --project packages/overture_core --config-file ty.toml --exit-zero-on-warning
+        entry: uv run ty check --project packages/overture_core --config-file ty.toml --python packages/overture_core/.venv
         language: system
         files: ^(packages/overture_core/|ty\.toml$)
         pass_filenames: false
       - id: ty-overture-serverless
         name: ty (overture_serverless)
-        entry: uv run ty check --project packages/overture_serverless --config-file ty.toml --exit-zero-on-warning
+        entry: uv run ty check --project packages/overture_serverless --config-file ty.toml --python packages/overture_serverless/.venv
         language: system
         files: ^(packages/overture_serverless/|ty\.toml$)
         pass_filenames: false
       - id: ty-overture-spark
         name: ty (overture_spark)
-        entry: uv run ty check --project packages/overture_spark --config-file ty.toml --exit-zero-on-warning
+        entry: uv run ty check --project packages/overture_spark --config-file ty.toml --python packages/overture_spark/.venv
         language: system
         files: ^(packages/overture_spark/|ty\.toml$)
         pass_filenames: false

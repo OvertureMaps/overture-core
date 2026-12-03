@@ -4,6 +4,7 @@ rejects (NAD r24 ships that way), and read each entry exactly once."""
 from __future__ import annotations
 
 import zipfile
+from typing import Any, cast
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
@@ -23,10 +24,10 @@ class _Deflate64Compressor:
         self._d = inflate64.Deflater()
 
     def compress(self, data: bytes) -> bytes:
-        return self._d.deflate(data)
+        return cast("bytes", self._d.deflate(data))
 
     def flush(self) -> bytes:
-        return self._d.flush()
+        return cast("bytes", self._d.flush())
 
 
 def _write_deflate64_zip(path: Path, entries: dict[str, bytes]) -> None:
@@ -36,7 +37,7 @@ def _write_deflate64_zip(path: Path, entries: dict[str, bytes]) -> None:
         assert compress_type == ZIP_DEFLATE64
         return _Deflate64Compressor()
 
-    orig_check = zipfile._check_compression
+    orig_check = zipfile._check_compression  # ty: ignore[missing-attribute]
 
     def _check_compression(compress_type):
         if compress_type != ZIP_DEFLATE64:
@@ -56,7 +57,7 @@ class _FakeS3:
         self._zip_path = zip_path
         self.downloaded: list[str] = []
         self.uploaded: dict[str, bytes] = {}
-        self.configs: list = []
+        self.configs: list[Any] = []
 
     def download_file(self, bucket, key, dest):
         self.downloaded.append(f"s3://{bucket}/{key}")

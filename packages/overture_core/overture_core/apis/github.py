@@ -12,7 +12,7 @@ suppressed, so the PEM and tokens never reach logs or tracebacks.
 
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from typing import Literal
+from typing import Any, Literal
 
 from botocore.exceptions import ClientError
 from github import (
@@ -205,7 +205,7 @@ def open_or_comment_issue(
         issue = repo.create_issue(title=title, body=body, labels=list(labels))
         log.info("Created issue: %s", issue.html_url)
     else:
-        text = comment(issue) if callable(comment) else comment or body
+        text = (comment or body) if isinstance(comment, str | None) else comment(issue)
         issue.create_comment(text)
         log.info("Commented on issue: %s", issue.html_url)
     return issue.html_url
@@ -225,7 +225,7 @@ def upsert_issue(
     and never edits a human's issue that happens to share the title. Pull
     requests are skipped. Labels apply only on creation.
     """
-    kwargs = {"creator": creator} if creator else {}
+    kwargs: dict[str, Any] = {"creator": creator} if creator else {}
     for issue in repo.get_issues(state="open", **kwargs):
         if issue.pull_request is None and issue.title == title:
             issue.edit(body=body)
@@ -243,7 +243,9 @@ def get_file_text(repo: Repository, path: str, ref: str) -> str:
         FileNotFoundError: The path does not exist at ``ref``.
     """
     try:
-        return repo.get_contents(path, ref=ref).decoded_content.decode("utf-8")
+        content = repo.get_contents(path, ref=ref)
+        assert not isinstance(content, list)
+        return content.decoded_content.decode("utf-8")
     except GithubException as e:
         if is_not_found(e):
             raise FileNotFoundError(f"{repo.full_name}:{path}@{ref}") from e

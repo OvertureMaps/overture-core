@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Iterator
+from typing import Any
 from urllib.parse import urlparse
 
 from overture_core.bundle.store import BundleStore, _store_or_default
@@ -33,7 +34,8 @@ def _dir_prefix(path: str) -> str:
 _DIGIT_RUNS = re.compile(r"(\d+)", re.ASCII)
 
 
-_NaturalKey = tuple[tuple[tuple[int, int | str], ...], str]
+# The leading int tags the part type, so int and str are never compared.
+_NaturalKey = tuple[tuple[tuple[int, Any], ...], str]
 
 
 def _natural_key(value: str) -> _NaturalKey:

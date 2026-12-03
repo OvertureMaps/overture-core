@@ -5,6 +5,7 @@ GitHub calls. ``github`` is imported lazily inside the function under test, so
 tests patch the real `github` module's attributes directly.
 """
 
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -25,7 +26,7 @@ def _no_such_key_error() -> ClientError:
     )
 
 
-_DEFAULT_KWARGS = dict(
+_DEFAULT_KWARGS: dict[str, Any] = dict(
     docs_repo="OvertureMaps/docs",
     base_branch="main",
     attribution_path="docs/_generated_attribution.mdx",
