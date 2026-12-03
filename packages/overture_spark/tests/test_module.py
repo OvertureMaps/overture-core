@@ -467,7 +467,10 @@ class TestMockS3NoAuth(unittest.TestCase):
             spark_platform=SparkPlatform.LOCAL,
             app_name="MockS3NoAuth",
             extra_spark_conf={
-                "spark.hadoop.fs.s3a.endpoint": f"{self.motoServerEndpoint}"
+                "spark.hadoop.fs.s3a.endpoint": f"{self.motoServerEndpoint}",
+                "spark.hadoop.fs.s3a.aws.credentials.provider": (
+                    "org.apache.hadoop.fs.s3a.AnonymousAWSCredentialsProvider"
+                ),
             },
         )
 
