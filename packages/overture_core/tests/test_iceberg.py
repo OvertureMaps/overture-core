@@ -1,15 +1,16 @@
-"""Unit tests for the Iceberg catalog identity types and ``render_catalog``.
+"""Unit tests for the Iceberg catalog identity types, ``render_catalog`` and the
+pyiceberg table loader.
 
-The ``get_*_table()`` helpers stay in tf-data-platform (they depend on the
-dev-environment ``get_namespace()`` lookup), so only the catalog identity
-types and the platform-agnostic ``render_catalog`` renderer moved here are
-exercised: the enums, ``CatalogSpec``, ``CatalogBinding`` validation in its
-``__post_init__``, and the full platform x kind rendering matrix.
+The catalog identity types are exercised through the enums, ``CatalogSpec``,
+``CatalogBinding`` validation in its ``__post_init__``, and the full
+platform x kind rendering matrix. The loader tests patch
+``pyiceberg.catalog.load_catalog``, so no catalog is contacted.
 """
 
 from unittest import mock
 
 import pytest
+from pyiceberg.exceptions import NoSuchTableError
 
 import overture_core.iceberg as iceberg
 from overture_core.iceberg import (
@@ -22,6 +23,8 @@ from overture_core.iceberg import (
     CatalogKind,
     CatalogSpec,
     Platform,
+    get_current_snapshot_id,
+    load_iceberg_table,
     render_catalog,
 )
 
@@ -47,7 +50,7 @@ class TestCatalogSpec:
 
     def test_is_frozen(self):
         with pytest.raises(AttributeError):
-            ICEBERG_CATALOG_SPEC.alias = "other"
+            ICEBERG_CATALOG_SPEC.alias = "other"  # ty: ignore[invalid-assignment]
 
 
 class TestCatalogBinding:
@@ -79,7 +82,7 @@ class TestCatalogBinding:
     def test_is_frozen(self):
         binding = CatalogBinding(spec=ICEBERG_CATALOG_SPEC)
         with pytest.raises(AttributeError):
-            binding.bucket = "other"
+            binding.bucket = "other"  # ty: ignore[invalid-assignment]
 
 
 class TestCatalogSpecEquality:
@@ -257,3 +260,124 @@ class TestRenderCatalogMatrix:
             cfg["spark.sql.catalog.iceberg_catalog.uri"]
             == "https://glue.eu-west-1.amazonaws.com/iceberg"
         )
+
+
+@pytest.fixture
+def fake_pyiceberg():
+    """The patched ``pyiceberg.catalog.load_catalog``, returning a mock catalog."""
+    with mock.patch("pyiceberg.catalog.load_catalog") as load_catalog:
+        yield load_catalog
+
+
+class TestLoadIcebergTable:
+    def test_loads_s3tables_table_without_spark_only_options(
+        self, _aws_ctx, fake_pyiceberg
+    ):
+        table = load_iceberg_table(
+            "s3tables_catalog.geocoder.geocode_cache", bucket="a-bucket"
+        )
+
+        name, options = (
+            fake_pyiceberg.call_args.args[0],
+            fake_pyiceberg.call_args.kwargs,
+        )
+        assert name == "s3tables_catalog"
+        assert (
+            options["warehouse"]
+            == f"arn:aws:s3tables:{_REGION}:{_ACCOUNT}:bucket/a-bucket"
+        )
+        assert options["rest.signing-name"] == "s3tables"
+        assert not {"catalog-impl", "io-impl"} & options.keys()
+        catalog = fake_pyiceberg.return_value
+        catalog.load_table.assert_called_once_with("geocoder.geocode_cache")
+        assert table is catalog.load_table.return_value
+
+    def test_s3tables_requires_bucket(self, _aws_ctx, fake_pyiceberg):
+        with pytest.raises(ValueError, match="bucket is required"):
+            load_iceberg_table("s3tables_catalog.geocoder.geocode_cache")
+
+    def test_loads_glue_data_catalog_table(self, _aws_ctx, fake_pyiceberg):
+        load_iceberg_table("iceberg_catalog.corpus_places.place")
+
+        assert fake_pyiceberg.call_args.args[0] == "iceberg_catalog"
+        assert fake_pyiceberg.call_args.kwargs["warehouse"] == _ACCOUNT
+
+    def test_missing_table_returns_none(self, _aws_ctx, fake_pyiceberg):
+        fake_pyiceberg.return_value.load_table.side_effect = NoSuchTableError("gone")
+        assert load_iceberg_table("iceberg_catalog.corpus_places.place") is None
+
+    def test_unsupported_catalog(self, _aws_ctx, fake_pyiceberg):
+        with pytest.raises(ValueError, match="Unsupported Iceberg catalog: other"):
+            load_iceberg_table("other.db.t")
+
+    def test_binding_with_bucket_and_account(self, _aws_ctx, fake_pyiceberg):
+        binding = CatalogBinding(
+            spec=CatalogSpec("prod_s3tables", CatalogKind.S3_TABLES),
+            bucket="prod-bucket",
+            aws_account_id="999999999999",
+            aws_region="eu-west-1",
+        )
+
+        load_iceberg_table(
+            "prod_s3tables.osm.planet_history", catalog_bindings=[binding]
+        )
+
+        warehouse = fake_pyiceberg.call_args.kwargs["warehouse"]
+        assert warehouse == "arn:aws:s3tables:eu-west-1:999999999999:bucket/prod-bucket"
+
+    def test_binding_bucket_var_uses_resolver(self, _aws_ctx, fake_pyiceberg):
+        binding = CatalogBinding(
+            spec=CatalogSpec("prod_s3tables", CatalogKind.S3_TABLES),
+            bucket_var="prod_bucket",
+        )
+        resolve = mock.Mock(return_value="resolved-bucket")
+
+        load_iceberg_table(
+            "prod_s3tables.osm.planet_history",
+            catalog_bindings=[binding],
+            resolve_bucket_var=resolve,
+        )
+
+        resolve.assert_called_once_with("prod_bucket")
+        assert fake_pyiceberg.call_args.kwargs["warehouse"].endswith("/resolved-bucket")
+
+    def test_binding_bucket_var_requires_resolver(self, _aws_ctx, fake_pyiceberg):
+        binding = CatalogBinding(
+            spec=CatalogSpec("prod_s3tables", CatalogKind.S3_TABLES),
+            bucket_var="prod_bucket",
+        )
+        with pytest.raises(ValueError, match="resolve_bucket_var is required"):
+            load_iceberg_table(
+                "prod_s3tables.osm.planet_history", catalog_bindings=[binding]
+            )
+
+
+class TestGetCurrentSnapshotId:
+    @pytest.fixture
+    def table(self):
+        with mock.patch.object(iceberg, "load_iceberg_table") as load:
+            yield load.return_value
+
+    def test_current_snapshot(self, table):
+        table.current_snapshot.return_value.snapshot_id = 42
+        assert get_current_snapshot_id("iceberg_catalog.db.t") == "42"
+
+    def test_branch_snapshot(self, table):
+        table.snapshot_by_name.return_value.snapshot_id = 7
+        assert get_current_snapshot_id("iceberg_catalog.db.t", branch="ds-1") == "7"
+        table.snapshot_by_name.assert_called_once_with("ds-1")
+
+    def test_no_snapshot(self, table):
+        table.current_snapshot.return_value = None
+        assert get_current_snapshot_id("iceberg_catalog.db.t") is None
+
+    def test_missing_table(self):
+        with mock.patch.object(iceberg, "load_iceberg_table", return_value=None):
+            assert get_current_snapshot_id("iceberg_catalog.db.t") is None
+
+    def test_forwards_load_kwargs(self):
+        with mock.patch.object(
+            iceberg, "load_iceberg_table", return_value=None
+        ) as load:
+            get_current_snapshot_id("s3tables_catalog.db.t", bucket="b")
+        load.assert_called_once_with("s3tables_catalog.db.t", bucket="b")

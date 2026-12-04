@@ -89,10 +89,16 @@ compression = [
 test-area = [
     "shapely>=2.0.4",
 ]
+# iceberg.load_iceberg_table imports pyiceberg lazily; only consumers that read
+# Iceberg metadata outside Spark need it. rest-sigv4 signs requests to the AWS
+# Glue and S3 Tables REST endpoints.
+iceberg = [
+    "pyiceberg[rest-sigv4]>=0.9.0",
+]
 dev = [
     "pytest>=9.1.1",
     "pytest-cov>=7.0.0",
-    "overture-core[stac,azure,maproulette,compression,test-area]",
+    "overture-core[stac,azure,maproulette,compression,test-area,iceberg]",
     # Renders BBOX_WKT_JINJA in tests the way consumers' templating
     # engines (e.g. Airflow) would.
     "jinja2>=3.0",
@@ -116,6 +122,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["overture_core*"]
+
+[tool.setuptools.package-data]
+overture_core = ["*.toml"]
 
 [tool.setuptools_scm]
 root = "../.."

@@ -1,10 +1,15 @@
 """Overture Iceberg catalog configuration."""
 
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import Enum, auto
+from typing import TYPE_CHECKING, Any, Literal
 
 from overture_core.cloud.aws.core import get_account_id as get_current_aws_account_id
 from overture_core.cloud.aws.core import get_region as get_aws_region
+
+if TYPE_CHECKING:
+    from pyiceberg.table import Table
 
 # Iceberg catalog implementation classes.
 _SPARK_CATALOG_IMPL = "org.apache.iceberg.spark.SparkCatalog"
@@ -17,8 +22,10 @@ _S3_FILE_IO_IMPL = "org.apache.iceberg.aws.s3.S3FileIO"
 # https://stackoverflow.com/questions/77960050/when-using-iceberg-with-emr-7-0-0-with-s3-i-got-awssdk-sdkclientexception-timeo
 _MAX_HTTP_CONNECTIONS = 3000
 
-ICEBERG_CATALOG = "iceberg_catalog"
-S3TABLES_CATALOG_ALIAS = "s3tables_catalog"
+CatalogAlias = Literal["iceberg_catalog", "s3tables_catalog"]
+
+ICEBERG_CATALOG: CatalogAlias = "iceberg_catalog"
+S3TABLES_CATALOG_ALIAS: CatalogAlias = "s3tables_catalog"
 
 # Iceberg + Sedona Spark SQL extensions. Iceberg's extensions are required for
 # DDL/DML such as the bucket() partition transform, MERGE/UPDATE/DELETE, and
@@ -221,3 +228,112 @@ def render_catalog(
             config[key("glue.id")] = f"{account_id}:s3tablescatalog/{bucket}"
 
     return config
+
+
+# Spark-only catalog options pyiceberg does not understand.
+_SPARK_ONLY_OPTIONS = frozenset(
+    {"catalog-impl", "http-client.apache.max-connections", "io-impl"}
+)
+
+
+def load_iceberg_table(
+    qualified_table: str,
+    *,
+    bucket: str | None = None,
+    catalog_bindings: Iterable[CatalogBinding] = (),
+    resolve_bucket_var: Callable[[str], str] | None = None,
+) -> "Table | None":
+    """Load a pyiceberg Table for a supported catalog table.
+
+    Needs the ``iceberg`` extra.
+
+    Args:
+        qualified_table: A 3-part identifier, such as
+            ``s3tables_catalog.geocoder.geocode_cache`` or
+            ``iceberg_catalog.corpus_places.place``.
+        bucket: The S3 Tables bucket for the default ``s3tables_catalog``.
+        catalog_bindings: Extra catalogs beyond the two defaults, such as a
+            cross-account prod S3 Tables catalog. Consulted only when the
+            identifier's catalog is not a default alias.
+        resolve_bucket_var: Resolves a binding's ``bucket_var`` to a bucket
+            name, for example Airflow ``Variable.get``.
+
+    Returns:
+        The pyiceberg Table, or ``None`` if the table doesn't exist yet.
+
+    Raises:
+        ValueError: The catalog is unsupported, or no bucket is available for
+            an S3 Tables catalog.
+    """
+    from pyiceberg.catalog import load_catalog
+    from pyiceberg.exceptions import NoSuchTableError
+
+    catalog_alias, namespace, table_name = qualified_table.split(".")
+    aws_account_id = None
+    region = get_aws_region()
+    if catalog_alias == S3TABLES_CATALOG_ALIAS:
+        catalog_spec = S3TABLES_CATALOG_SPEC
+        if not bucket:
+            raise ValueError(f"bucket is required to load {qualified_table!r}")
+    elif catalog_alias == ICEBERG_CATALOG:
+        catalog_spec = ICEBERG_CATALOG_SPEC
+    else:
+        binding = next(
+            (b for b in catalog_bindings if b.spec.alias == catalog_alias), None
+        )
+        if binding is None:
+            raise ValueError(f"Unsupported Iceberg catalog: {catalog_alias}")
+        catalog_spec = binding.spec
+        bucket = binding.bucket
+        if binding.bucket_var:
+            if resolve_bucket_var is None:
+                raise ValueError(
+                    f"resolve_bucket_var is required for bucket_var "
+                    f"{binding.bucket_var!r}"
+                )
+            bucket = resolve_bucket_var(binding.bucket_var)
+        aws_account_id = binding.aws_account_id
+        region = binding.aws_region or region
+
+    spark_config = render_catalog(
+        catalog_spec,
+        Platform.GLUE,
+        aws_account_id=aws_account_id,
+        aws_region=region,
+        bucket=bucket,
+    )
+    prefix = f"spark.sql.catalog.{catalog_alias}."
+    catalog_options = {
+        key.removeprefix(prefix): value
+        for key, value in spark_config.items()
+        if key.startswith(prefix)
+        and key.removeprefix(prefix) not in _SPARK_ONLY_OPTIONS
+    }
+
+    catalog = load_catalog(catalog_alias, **catalog_options)
+    try:
+        return catalog.load_table(f"{namespace}.{table_name}")
+    except NoSuchTableError:
+        return None
+
+
+def get_current_snapshot_id(
+    qualified_table: str, branch: str | None = None, **load_kwargs: Any
+) -> str | None:
+    """Look up the current Iceberg snapshot ID for a supported catalog table.
+
+    Args:
+        qualified_table: A 3-part identifier, see ``load_iceberg_table``.
+        branch: Branch (or tag) whose head snapshot to return instead of the
+            table's current snapshot.
+        **load_kwargs: Passed to ``load_iceberg_table``.
+
+    Returns:
+        The snapshot ID as a string, or ``None`` if the table or *branch*
+        doesn't exist yet or has no snapshots.
+    """
+    table = load_iceberg_table(qualified_table, **load_kwargs)
+    if table is None:
+        return None
+    snapshot = table.snapshot_by_name(branch) if branch else table.current_snapshot()
+    return str(snapshot.snapshot_id) if snapshot else None

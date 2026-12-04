@@ -1,0 +1,68 @@
+# Durable Iceberg tables, one entry per logical table. Read by
+# overture_core.iceberg_tables.table_ref.
+#
+# catalog     Spark catalog alias: iceberg_catalog or s3tables_catalog.
+# database    Database (Iceberg namespace). {placeholders} are filled from the
+#             keyword arguments to table_ref.
+# table       Table name, with the same placeholders.
+# dev_prefix  How a developer namespace is applied: "table" prefixes the table
+#             as <ns>_<table>, "database" prefixes the database, "none" leaves
+#             the table shared across namespaces.
+#
+# Register durable tables only. Scratch, test and migration tables stay a
+# DAG-built name or a job parameter: an entry here needs an overture-core
+# release that is published and pinned downstream.
+
+[tables.embeddings]
+catalog = "s3tables_catalog"
+database = "embeddings"
+table = "places"
+dev_prefix = "table"
+
+[tables.website_resolve_cache]
+catalog = "s3tables_catalog"
+database = "website_resolve"
+table = "website_resolve_cache"
+dev_prefix = "table"
+
+[tables.category_candidates]
+catalog = "s3tables_catalog"
+database = "category_matching"
+table = "candidate_mappings"
+dev_prefix = "table"
+
+[tables.osm_history]
+catalog = "s3tables_catalog"
+database = "osm"
+table = "planet_history"
+dev_prefix = "table"
+
+[tables.takedowns]
+catalog = "s3tables_catalog"
+database = "takedowns"
+table = "{theme}"
+dev_prefix = "table"
+
+[tables.entity_violations]
+catalog = "s3tables_catalog"
+database = "violations"
+table = "entity_violations"
+dev_prefix = "table"
+
+[tables.entity_fast_forward]
+catalog = "s3tables_catalog"
+database = "violations"
+table = "entity_fast_forward"
+dev_prefix = "table"
+
+[tables.geocode_cache]
+catalog = "s3tables_catalog"
+database = "geocoder"
+table = "geocode_cache"
+dev_prefix = "none"
+
+[tables.corpus]
+catalog = "iceberg_catalog"
+database = "corpus_{theme}"
+table = "{table_type}"
+dev_prefix = "database"
