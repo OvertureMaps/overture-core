@@ -27,12 +27,6 @@ CatalogAlias = Literal["iceberg_catalog", "s3tables_catalog"]
 ICEBERG_CATALOG: CatalogAlias = "iceberg_catalog"
 S3TABLES_CATALOG_ALIAS: CatalogAlias = "s3tables_catalog"
 
-# Airflow Variable holding the S3 Tables bucket. There is one bucket per
-# environment and every s3tables namespace lives in it. The template is resolved
-# by an Airflow operator at run time on every platform.
-MANAGED_ICEBERG_BUCKET_VAR = "managed_bucket_iceberg"
-MANAGED_ICEBERG_BUCKET_TEMPLATE = "{{ var.value." + MANAGED_ICEBERG_BUCKET_VAR + " }}"
-
 # Iceberg + Sedona Spark SQL extensions. Iceberg's extensions are required for
 # DDL/DML such as the bucket() partition transform, MERGE/UPDATE/DELETE, and
 # stored procedures; the Sedona extensions register its spatial SQL. Kept as a
