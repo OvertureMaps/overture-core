@@ -10,24 +10,21 @@ from dataclasses import dataclass
 from functools import cache
 from importlib import resources
 from string import Formatter
-from typing import Literal, TypedDict, cast, get_args
+from typing import Literal, TypeGuard, get_args
 
 from overture_core.iceberg.catalog import CatalogAlias
 
 DevPrefix = Literal["table", "database", "none"]
 
-
-class TableEntry(TypedDict):
-    """The shape of one ``[tables.<name>]`` entry in ``tables.toml``."""
-
-    catalog: CatalogAlias
-    database: str
-    table: str
-    dev_prefix: DevPrefix
+_FIELDS = frozenset({"catalog", "database", "table", "dev_prefix"})
 
 
-class _Registry(TypedDict):
-    tables: dict[str, TableEntry]
+def _is_catalog(value: object) -> TypeGuard[CatalogAlias]:
+    return value in get_args(CatalogAlias)
+
+
+def _is_dev_prefix(value: object) -> TypeGuard[DevPrefix]:
+    return value in get_args(DevPrefix)
 
 
 @dataclass(frozen=True)
@@ -41,9 +38,9 @@ class TableSpec:
     dev_prefix: DevPrefix
 
     def __post_init__(self) -> None:
-        if self.catalog not in get_args(CatalogAlias):
+        if not _is_catalog(self.catalog):
             raise ValueError(f"{self.name!r}: unknown catalog {self.catalog!r}")
-        if self.dev_prefix not in get_args(DevPrefix):
+        if not _is_dev_prefix(self.dev_prefix):
             raise ValueError(f"{self.name!r}: unknown dev_prefix {self.dev_prefix!r}")
 
     @property
@@ -75,23 +72,41 @@ class TableRef:
         return f"{self.database}.{self.table}"
 
 
+def _parse_entry(name: str, raw: object) -> TableSpec:
+    if not isinstance(raw, dict):
+        raise ValueError(f"{name!r}: expected a table, got {type(raw).__name__}")
+    missing = sorted(_FIELDS - raw.keys())
+    unknown = sorted(raw.keys() - _FIELDS)
+    if missing or unknown:
+        raise ValueError(f"{name!r}: missing keys {missing}, unknown keys {unknown}")
+    catalog, database, table, dev_prefix = (
+        raw["catalog"],
+        raw["database"],
+        raw["table"],
+        raw["dev_prefix"],
+    )
+    if not isinstance(database, str) or not isinstance(table, str):
+        raise ValueError(f"{name!r}: database and table must be strings")
+    if not _is_catalog(catalog):
+        raise ValueError(f"{name!r}: unknown catalog {catalog!r}")
+    if not _is_dev_prefix(dev_prefix):
+        raise ValueError(f"{name!r}: unknown dev_prefix {dev_prefix!r}")
+    return TableSpec(name, catalog, database, table, dev_prefix)
+
+
+def _parse_registry(text: str) -> dict[str, TableSpec]:
+    tables = tomllib.loads(text).get("tables")
+    if not isinstance(tables, dict):
+        raise ValueError("tables.toml has no [tables] table")
+    return {name: _parse_entry(name, raw) for name, raw in tables.items()}
+
+
 @cache
 def _registry() -> dict[str, TableSpec]:
     text = (resources.files("overture_core.iceberg") / "tables.toml").read_text(
         encoding="utf-8"
     )
-    # The TOML is the source of truth; TableSpec re-validates each literal.
-    data = cast(_Registry, tomllib.loads(text))
-    return {
-        name: TableSpec(
-            name=name,
-            catalog=entry["catalog"],
-            database=entry["database"],
-            table=entry["table"],
-            dev_prefix=entry["dev_prefix"],
-        )
-        for name, entry in data["tables"].items()
-    }
+    return _parse_registry(text)
 
 
 def registered_table_names() -> tuple[str, ...]:

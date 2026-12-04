@@ -10,11 +10,20 @@ import pytest
 from overture_core.iceberg.tables import (
     TableRef,
     TableSpec,
+    _parse_registry,
     registered_table_names,
     table_ref,
 )
 
 _DEV = "guthadam"
+
+_VALID_ENTRY = """
+[tables.t]
+catalog = "s3tables_catalog"
+database = "db"
+table = "t"
+dev_prefix = "none"
+"""
 
 # name, params, production identifier, developer identifier
 _EXPECTED = [
@@ -128,3 +137,39 @@ def test_table_ref_value_object():
     ref = TableRef("s3tables_catalog", "db", "t")
     assert ref.qualified == "s3tables_catalog.db.t"
     assert ref.athena == "db.t"
+
+
+class TestParseRegistry:
+    def test_parses_a_valid_entry(self):
+        assert _parse_registry(_VALID_ENTRY)["t"] == TableSpec(
+            "t", "s3tables_catalog", "db", "t", "none"
+        )
+
+    @pytest.mark.parametrize(
+        ("text", "message"),
+        [
+            ("", r"no \[tables\] table"),
+            ("tables = 1", r"no \[tables\] table"),
+            ("[tables]\nt = 1", r"'t': expected a table, got int"),
+            (
+                _VALID_ENTRY.replace('catalog = "s3tables_catalog"\n', ""),
+                r"'t': missing keys \['catalog'\], unknown keys \[\]",
+            ),
+            (
+                _VALID_ENTRY.replace("dev_prefix", "dev_prefx"),
+                r"'t': missing keys \['dev_prefix'\], unknown keys \['dev_prefx'\]",
+            ),
+            (_VALID_ENTRY.replace('"db"', "5"), r"'t': database and table must be str"),
+            (
+                _VALID_ENTRY.replace("s3tables_catalog", "other"),
+                r"'t': unknown catalog 'other'",
+            ),
+            (
+                _VALID_ENTRY.replace('"none"', '"schema"'),
+                r"'t': unknown dev_prefix 'schema'",
+            ),
+        ],
+    )
+    def test_rejects_a_malformed_registry(self, text, message):
+        with pytest.raises(ValueError, match=message):
+            _parse_registry(text)
