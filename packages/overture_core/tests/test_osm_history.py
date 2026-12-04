@@ -4,7 +4,7 @@ from unittest import mock
 
 import pytest
 
-from overture_core.osm_history import (
+from overture_core.iceberg.osm_history import (
     HISTORY_TAG_PREFIX,
     MissingHistoryTags,
     history_tag_name,

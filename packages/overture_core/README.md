@@ -47,9 +47,7 @@ covers it; only add a new row/module when nothing existing fits.
 | `spark_sql` | Spark SQL table-creation strings from caller-owned column definitions, rendered with SQLGlot without importing Spark or Arrow. |
 | `strings_sql` | SQL expressions that make string values satisfy the Overture schema's string constraints (e.g. `StrippedString`), computed in-query instead of through a Python UDF. |
 | `versioning` | Deriving a consistent dated version string for sources that don't publish explicit version metadata. |
-| `iceberg` | Shared Iceberg + Sedona catalog configuration, reusable across platforms/engines, and a pyiceberg table loader. |
-| `iceberg_tables` | Registry of durable Iceberg tables (`iceberg_tables.toml`) and the resolver that applies the developer-namespace rule. Register durable tables only. |
-| `osm_history` | Tag naming and lookup for the OSM full-history Iceberg table. |
+| `iceberg` | Iceberg support: catalog configuration for Spark and pyiceberg (`iceberg`), the durable-table registry and namespace resolver (`iceberg.tables`, data in `tables.toml`; register durable tables only), and OSM history tag helpers (`iceberg.osm_history`). |
 | [`cloud`](overture_core/cloud/README.md) | Cloud helpers: provider-agnostic code plus one subpackage per vendor (`aws`, `azure`, `databricks`). |
 | `pypi` | Provider-agnostic PyPI package download/publish helpers, usable against any index. |
 | `apis` | Clients for third-party HTTP APIs, one module per vendor (`apis.tomtom`, `apis.maproulette`, and `apis.github`, which mints GitHub App installation tokens from a PEM in Secrets Manager; see the [reference doc](https://github.com/OvertureMaps/omf-github-terraform/blob/main/docs/github-app-tokens.md)). Anything that's not a cloud platform but still an external service belongs here. |

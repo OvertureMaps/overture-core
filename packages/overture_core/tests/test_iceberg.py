@@ -12,7 +12,7 @@ from unittest import mock
 import pytest
 from pyiceberg.exceptions import NoSuchTableError
 
-import overture_core.iceberg as iceberg
+import overture_core.iceberg.catalog as iceberg
 from overture_core.iceberg import (
     ICEBERG_CATALOG,
     ICEBERG_CATALOG_SPEC,

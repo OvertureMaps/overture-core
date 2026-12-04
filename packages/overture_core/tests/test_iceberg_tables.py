@@ -7,7 +7,7 @@ namespace and a developer namespace.
 
 import pytest
 
-from overture_core.iceberg_tables import (
+from overture_core.iceberg.tables import (
     TableRef,
     TableSpec,
     registered_table_names,

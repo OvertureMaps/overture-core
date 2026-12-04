@@ -124,7 +124,7 @@ build-backend = "setuptools.build_meta"
 include = ["overture_core*"]
 
 [tool.setuptools.package-data]
-overture_core = ["*.toml"]
+"overture_core.iceberg" = ["*.toml"]
 
 [tool.setuptools_scm]
 root = "../.."

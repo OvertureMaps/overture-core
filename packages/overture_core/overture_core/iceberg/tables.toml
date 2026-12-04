@@ -1,5 +1,5 @@
 # Durable Iceberg tables, one entry per logical table. Read by
-# overture_core.iceberg_tables.table_ref.
+# overture_core.iceberg.tables.table_ref.
 #
 # catalog     Spark catalog alias: iceberg_catalog or s3tables_catalog.
 # database    Database (Iceberg namespace). {placeholders} are filled from the

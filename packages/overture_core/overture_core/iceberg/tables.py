@@ -1,6 +1,6 @@
 """Registry of durable Iceberg tables and the resolver that names them.
 
-``iceberg_tables.toml`` holds one entry per logical table. ``table_ref`` turns a
+``tables.toml`` holds one entry per logical table. ``table_ref`` turns a
 logical name and a developer namespace into the catalog, database and table
 identifiers, so no caller re-implements the namespacing rule.
 """
@@ -12,13 +12,13 @@ from importlib import resources
 from string import Formatter
 from typing import Literal, TypedDict, cast, get_args
 
-from overture_core.iceberg import CatalogAlias
+from overture_core.iceberg.catalog import CatalogAlias
 
 DevPrefix = Literal["table", "database", "none"]
 
 
 class TableEntry(TypedDict):
-    """The shape of one ``[tables.<name>]`` entry in ``iceberg_tables.toml``."""
+    """The shape of one ``[tables.<name>]`` entry in ``tables.toml``."""
 
     catalog: CatalogAlias
     database: str
@@ -77,7 +77,7 @@ class TableRef:
 
 @cache
 def _registry() -> dict[str, TableSpec]:
-    text = (resources.files("overture_core") / "iceberg_tables.toml").read_text(
+    text = (resources.files("overture_core.iceberg") / "tables.toml").read_text(
         encoding="utf-8"
     )
     # The TOML is the source of truth; TableSpec re-validates each literal.
@@ -103,7 +103,7 @@ def table_ref(name: str, namespace: str = "", **params: str) -> TableRef:
     """Resolve a registered table for a developer namespace.
 
     Args:
-        name: Logical table name from ``iceberg_tables.toml``.
+        name: Logical table name from ``tables.toml``.
         namespace: Developer namespace. Empty resolves the production table.
         **params: Values for the entry's ``{placeholders}``, such as ``theme``.
 
