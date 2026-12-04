@@ -419,6 +419,8 @@ class TestMockS3WithDummyAuth(unittest.TestCase):
                 "spark.hadoop.fs.s3a.endpoint": f"{self.motoServerEndpoint}",
                 "spark.hadoop.fs.s3a.access.key": "dummy_for_moto",
                 "spark.hadoop.fs.s3a.secret.key": "dummy_for_moto",
+                "spark.hadoop.fs.s3.impl.disable.cache": "true",
+                "spark.hadoop.fs.s3a.impl.disable.cache": "true",
             },
         )
 
@@ -468,6 +470,8 @@ class TestMockS3NoAuth(unittest.TestCase):
             app_name="MockS3NoAuth",
             extra_spark_conf={
                 "spark.hadoop.fs.s3a.endpoint": f"{self.motoServerEndpoint}",
+                "spark.hadoop.fs.s3.impl.disable.cache": "true",
+                "spark.hadoop.fs.s3a.impl.disable.cache": "true",
                 "spark.hadoop.fs.s3a.aws.credentials.provider": (
                     "org.apache.hadoop.fs.s3a.AnonymousAWSCredentialsProvider"
                 ),
