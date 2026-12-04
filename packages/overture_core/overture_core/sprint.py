@@ -55,12 +55,15 @@ def get_sprint_reset_snapshot_ds(date_str: str) -> str:
     return (sprint_ds - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
 
 
-def get_latest_sprint_ds() -> str:
-    """Return the previous Saturday relative to today, as a date string.
+def get_latest_sprint_ds(today: datetime.date | None = None) -> str:
+    """Return the previous Saturday relative to *today* (default: now), as a date string.
 
-    When today is a Saturday, the result is the Saturday a week earlier.
+    When *today* is a Saturday, the result is the Saturday a week earlier.
+
+    >>> get_latest_sprint_ds(datetime.date(2026, 9, 16))
+    '2026-09-12'
     """
-    today = datetime.date.today()
+    today = today or datetime.date.today()
     # Saturday is weekday 5 (Monday=0, Sunday=6)
     days_to_subtract = (today.weekday() + 2) % 7
     if days_to_subtract == 0:

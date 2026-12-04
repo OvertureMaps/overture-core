@@ -84,11 +84,15 @@ def test_sprint_reset_snapshot_ds_is_stable_across_the_sprint():
         ("2026-09-25", "2026-09-19"),  # Friday
     ],
 )
-def test_latest_sprint_ds_is_the_previous_saturday(monkeypatch, today, expected):
+def test_latest_sprint_ds_is_the_previous_saturday(today, expected):
+    assert get_latest_sprint_ds(datetime.date.fromisoformat(today)) == expected
+
+
+def test_latest_sprint_ds_defaults_to_today(monkeypatch):
     class FrozenDate(datetime.date):
         @classmethod
         def today(cls):
-            return cls.fromisoformat(today)
+            return cls(2026, 9, 20)
 
     monkeypatch.setattr("overture_core.sprint.datetime.date", FrozenDate)
-    assert get_latest_sprint_ds() == expected
+    assert get_latest_sprint_ds() == "2026-09-19"
