@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
+from typing_extensions import override
 
 from overture_spark import MAX_PLAN_STRING_LENGTH, MAX_PLAN_STRING_LENGTH_KEY
 from overture_spark.plan import (
@@ -100,6 +101,7 @@ class TestPlanSizeMocked(unittest.TestCase):
 )
 class TestPlanSizeRealSpark(unittest.TestCase):
     @classmethod
+    @override
     def setUpClass(cls):
         from overture_spark import SparkPlatform, getSparkSedonaSession
 
@@ -108,6 +110,7 @@ class TestPlanSizeRealSpark(unittest.TestCase):
         )
 
     @classmethod
+    @override
     def tearDownClass(cls):
         cls.spark.stop()
 

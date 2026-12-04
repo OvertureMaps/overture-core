@@ -13,6 +13,7 @@ import pytest
 from pyiceberg.exceptions import NoSuchTableError
 
 import overture_core.iceberg.catalog as iceberg
+from overture_core.iceberg.tables import table_ref
 from overture_core.iceberg import (
     ICEBERG_CATALOG,
     ICEBERG_CATALOG_SPEC,
@@ -25,6 +26,8 @@ from overture_core.iceberg import (
     Platform,
     get_current_snapshot_id,
     load_iceberg_table,
+    MissingTags,
+    resolve_tags,
     render_catalog,
 )
 
@@ -400,3 +403,49 @@ class TestGetCurrentSnapshotId:
             catalog_bindings=(),
             resolve_bucket_var=None,
         )
+
+
+class TestLoadIcebergTableIdentifier:
+    @pytest.mark.parametrize("identifier", ["a.b", "a.b.c.d", "table"])
+    def test_rejects_identifiers_that_are_not_three_parts(
+        self, _aws_ctx, fake_pyiceberg, identifier
+    ):
+        with pytest.raises(ValueError, match="Expected catalog.database.table"):
+            load_iceberg_table(identifier)
+
+    def test_accepts_a_table_ref(self, _aws_ctx, fake_pyiceberg):
+        ref = table_ref("geocode_cache")
+
+        load_iceberg_table(ref, bucket="a-bucket")
+
+        fake_pyiceberg.return_value.load_table.assert_called_once_with(
+            "geocoder.geocode_cache"
+        )
+
+
+def _tagged_table(**snapshot_ids: int):
+    table = mock.Mock()
+    table.refs.return_value = {
+        tag.replace("_", "-"): mock.Mock(snapshot_id=snapshot_id)
+        for tag, snapshot_id in snapshot_ids.items()
+    }
+    return table
+
+
+class TestResolveTags:
+    def test_maps_tags_to_snapshot_ids(self):
+        table = _tagged_table(ds_1=1, ds_2=2)
+        assert resolve_tags(table, ["ds-2", "ds-1"]) == {"ds-2": "2", "ds-1": "1"}
+
+    def test_reports_missing_tags_and_the_newest_present(self):
+        table = _tagged_table(ds_1=1, ds_2=2, ds_3=3, ds_4=4)
+        with pytest.raises(MissingTags) as excinfo:
+            resolve_tags(table, ["ds-6", "ds-5"], prefix="ds-")
+        assert excinfo.value.missing == ["ds-5", "ds-6"]
+        assert excinfo.value.present == ["ds-2", "ds-3", "ds-4"]
+
+    def test_prefix_narrows_the_present_list(self):
+        table = _tagged_table(ds_1=1, release_1=2)
+        with pytest.raises(MissingTags) as excinfo:
+            resolve_tags(table, ["ds-9"], prefix="ds-")
+        assert excinfo.value.present == ["ds-1"]

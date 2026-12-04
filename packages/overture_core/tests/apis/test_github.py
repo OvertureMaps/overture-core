@@ -53,7 +53,7 @@ def test_client_refreshes_token_across_requests(secret):
     response = ({}, {"token": "ghs_x", "expires_at": "2099-01-01T00:00:00Z"})
     with patch(REQUEST, return_value=response) as http:
         auth = gh.get_installation_auth("s", 1, 2)
-        auth.withRequester(Github(auth=auth)._Github__requester)
+        auth.withRequester(Github(auth=auth)._Github__requester)  # ty: ignore[missing-attribute]
         assert auth.token == auth.token == "ghs_x"
     assert http.call_count == 1
 

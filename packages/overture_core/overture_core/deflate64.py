@@ -53,12 +53,12 @@ def enable_zipfile_deflate64() -> None:
         def eof(self) -> bool:
             return self._inflater.eof
 
-    orig_get = zipfile._get_decompressor
+    orig_get = getattr(zipfile, "_get_decompressor")
 
     def _get_decompressor(compress_type):
         if compress_type == ZIP_DEFLATE64:
             return _Deflate64Decompressor()
         return orig_get(compress_type)
 
-    zipfile._get_decompressor = _get_decompressor
-    zipfile._overture_deflate64 = True
+    setattr(zipfile, "_get_decompressor", _get_decompressor)
+    setattr(zipfile, "_overture_deflate64", True)

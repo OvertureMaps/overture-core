@@ -1,4 +1,5 @@
 import unittest
+from typing import Any, cast
 from unittest.mock import Mock
 
 import pytest
@@ -15,7 +16,7 @@ try:
     from overture_spark.job import SparkSedonaJob
 except ImportError:
     pyspark = None
-    SparkSedonaJob = None
+    SparkSedonaJob = cast("Any", None)
 
 needs_spark = pytest.mark.skipif(
     pyspark is None, reason="pyspark not installed; requires the sql-spark extra"

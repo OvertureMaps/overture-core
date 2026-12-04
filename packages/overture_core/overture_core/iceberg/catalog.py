@@ -11,6 +11,8 @@ from overture_core.cloud.aws.core import get_region as get_aws_region
 if TYPE_CHECKING:
     from pyiceberg.table import Table
 
+    from overture_core.iceberg.tables import TableRef
+
 # Iceberg catalog implementation classes.
 _SPARK_CATALOG_IMPL = "org.apache.iceberg.spark.SparkCatalog"
 _REST_CATALOG_IMPL = "org.apache.iceberg.rest.RESTCatalog"
@@ -237,8 +239,49 @@ _SPARK_ONLY_OPTIONS = frozenset(
 )
 
 
+class MissingTags(LookupError):
+    """A table lacks tags a caller is about to read.
+
+    Attributes:
+        missing: The absent tags, sorted.
+        present: Up to the three newest tags present, oldest first, among those
+            sharing the requested tags' prefix, to help diagnose a gap.
+    """
+
+    def __init__(self, missing: list[str], present: list[str]) -> None:
+        super().__init__(f"table has no tag(s) {missing}")
+        self.missing = missing
+        self.present = present
+
+
+def resolve_tags(
+    table: "Table", tags: Iterable[str], *, prefix: str = ""
+) -> dict[str, str]:
+    """Map each tag to its snapshot ID.
+
+    Args:
+        table: A loaded pyiceberg table.
+        tags: Tag names the caller will read.
+        prefix: Narrows the ``present`` list on failure to tags that start with
+            this prefix, such as ``ds-``.
+
+    Returns:
+        ``{tag: snapshot_id}`` for the requested tags.
+
+    Raises:
+        MissingTags: One or more tags are absent.
+    """
+    refs = table.refs()
+    wanted = list(tags)
+    missing = sorted(tag for tag in wanted if tag not in refs)
+    if missing:
+        present = sorted(ref for ref in refs if ref.startswith(prefix))
+        raise MissingTags(missing, present[-3:])
+    return {tag: str(refs[tag].snapshot_id) for tag in wanted}
+
+
 def load_iceberg_table(
-    qualified_table: str,
+    qualified_table: "TableRef | str",
     *,
     bucket: str | None = None,
     catalog_bindings: Iterable[CatalogBinding] = (),
@@ -249,10 +292,11 @@ def load_iceberg_table(
     Needs the ``iceberg`` extra.
 
     Args:
-        qualified_table: A 3-part identifier, such as
+        qualified_table: A ``TableRef`` or a 3-part identifier, such as
             ``s3tables_catalog.geocoder.geocode_cache`` or
             ``iceberg_catalog.corpus_places.place``.
         bucket: The S3 Tables bucket for the default ``s3tables_catalog``.
+            Ignored for a catalog resolved through *catalog_bindings*.
         catalog_bindings: Extra catalogs beyond the two defaults, such as a
             cross-account prod S3 Tables catalog. Consulted only when the
             identifier's catalog is not a default alias.
@@ -263,19 +307,29 @@ def load_iceberg_table(
         The pyiceberg Table, or ``None`` if the table doesn't exist yet.
 
     Raises:
-        ValueError: The catalog is unsupported, or no bucket is available for
-            an S3 Tables catalog.
+        ValueError: The identifier is not 3 parts, the catalog is unsupported,
+            or no bucket is available for an S3 Tables catalog.
     """
     from pyiceberg.catalog import load_catalog
     from pyiceberg.exceptions import NoSuchTableError
 
-    catalog_alias, namespace, table_name = qualified_table.split(".")
+    identifier = (
+        qualified_table
+        if isinstance(qualified_table, str)
+        else qualified_table.qualified
+    )
+    parts = identifier.split(".")
+    if len(parts) != 3:
+        raise ValueError(
+            f"Expected catalog.database.table, got {identifier!r} ({len(parts)} parts)"
+        )
+    catalog_alias, namespace, table_name = parts
     aws_account_id = None
     region = get_aws_region()
     if catalog_alias == S3TABLES_CATALOG_ALIAS:
         catalog_spec = S3TABLES_CATALOG_SPEC
         if not bucket:
-            raise ValueError(f"bucket is required to load {qualified_table!r}")
+            raise ValueError(f"bucket is required to load {identifier!r}")
     elif catalog_alias == ICEBERG_CATALOG:
         catalog_spec = ICEBERG_CATALOG_SPEC
     else:
@@ -323,7 +377,7 @@ def load_iceberg_table(
 
 
 def get_current_snapshot_id(
-    qualified_table: str,
+    qualified_table: "TableRef | str",
     branch: str | None = None,
     *,
     bucket: str | None = None,

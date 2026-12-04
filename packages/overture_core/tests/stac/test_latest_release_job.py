@@ -8,17 +8,18 @@ result. The helper itself is covered in ``test_catalog.py``.
 from __future__ import annotations
 
 import json
+from typing import Any
 from unittest.mock import patch
 
 from overture_core.stac.latest_release_job import LatestRelease
 
 
-def _run(params: dict, resolved: str = "2026-06-01.0") -> LatestRelease:
+def _run(params: dict, resolved: str = "2026-06-01.0") -> Any:
     with patch(
         "overture_core.stac.latest_release_job.read_latest_release_from_stac",
         return_value=resolved,
     ) as mock_read:
-        job = LatestRelease()
+        job: Any = LatestRelease()
         job.run(json.dumps(params))
         job._mock_read = mock_read
         return job

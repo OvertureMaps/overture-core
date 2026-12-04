@@ -95,7 +95,7 @@ def test_s3_access_session_token_requires_keys():
 )
 def test_resolve_non_s3_uri(uri):
     """Non-S3 URIs never touch Spark."""
-    assert resolve_s3_access(None, uri) == S3Access()
+    assert resolve_s3_access(None, uri) == S3Access()  # ty: ignore[invalid-argument-type]
 
 
 def test_resolve_without_s3a_config():

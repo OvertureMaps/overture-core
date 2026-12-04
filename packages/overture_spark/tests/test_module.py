@@ -3,9 +3,11 @@ import sys
 import tempfile
 import unittest
 from importlib.machinery import ModuleSpec
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
+from typing_extensions import override
 
 from overture_spark import *  # noqa: F403
 
@@ -13,26 +15,19 @@ try:
     import boto3
     import pyspark  # noqa: F401
     from moto import mock_aws
-    from moto.core import set_initial_no_auth_action_count
     from moto.server import ThreadedMotoServer
     from sedona.spark import KryoSerializer, SedonaKryoRegistrator
 except ImportError:
-    boto3 = None
+    boto3 = cast("Any", None)
     pyspark = None
-    ThreadedMotoServer = None
-    KryoSerializer = None
-    SedonaKryoRegistrator = None
+    ThreadedMotoServer = cast("Any", None)
+    KryoSerializer = cast("Any", None)
+    SedonaKryoRegistrator = cast("Any", None)
 
     def mock_aws(fn):
         """No-op stand-in so @mock_aws still defines cleanly when moto isn't
         installed; the class-level skipif below skips the test itself
         before this ever runs."""
-        return fn
-
-    def set_initial_no_auth_action_count(fn):
-        """No-op stand-in so the decorated method still defines cleanly when
-        moto[server] isn't installed; the class-level skipif below skips the
-        test itself before this ever runs."""
         return fn
 
 
@@ -325,6 +320,7 @@ class TestSparkSedona(unittest.TestCase):
 @needs_spark
 class TestLocalSparkSedonaSession(unittest.TestCase):
     @classmethod
+    @override
     def setUp(self):
         self.spark = getSparkSedonaSession(
             spark_platform=SparkPlatform.LOCAL,
@@ -342,6 +338,7 @@ class TestLocalSparkSedonaSession(unittest.TestCase):
         df.createOrReplaceTempView("coordinates")
 
     @classmethod
+    @override
     def tearDown(self):
         self.spark.stop()
 
@@ -357,11 +354,10 @@ class TestLocalSparkSedonaSession(unittest.TestCase):
             "org.apache.hadoop.fs.s3a.S3AFileSystem",
             self.spark.conf.get("spark.hadoop.fs.s3.impl"),
         )
-        self.assertTrue(":sedona-spark" in self.spark.conf.get("spark.jars.packages"))
-        self.assertTrue(
-            ":geotools-wrapper:" in self.spark.conf.get("spark.jars.packages")
-        )
-        self.assertTrue(":hadoop-aws:" in self.spark.conf.get("spark.jars.packages"))
+        jars = cast("str", self.spark.conf.get("spark.jars.packages"))
+        self.assertTrue(":sedona-spark" in jars)
+        self.assertTrue(":geotools-wrapper:" in jars)
+        self.assertTrue(":hadoop-aws:" in jars)
 
     def testCustomSparkProperties(self):
         self.assertEqual("2g", self.spark.conf.get("spark.driver.memory"))
@@ -390,6 +386,7 @@ class TestLocalSparkSedonaSession(unittest.TestCase):
 @needs_spark
 class TestHadoopAwsInstaller(unittest.TestCase):
     @classmethod
+    @override
     def setUp(self):
         self.hadoopAwsInstaller = HadoopAwsInstaller()
         self.jarPackages = self.hadoopAwsInstaller.install()
@@ -409,6 +406,7 @@ class TestHadoopAwsInstaller(unittest.TestCase):
 @needs_spark
 class TestMockS3WithDummyAuth(unittest.TestCase):
     @classmethod
+    @override
     def setUp(self):
         self.motoServer = ThreadedMotoServer(port=0)
         self.motoServer.start()
@@ -421,10 +419,13 @@ class TestMockS3WithDummyAuth(unittest.TestCase):
                 "spark.hadoop.fs.s3a.endpoint": f"{self.motoServerEndpoint}",
                 "spark.hadoop.fs.s3a.access.key": "dummy_for_moto",
                 "spark.hadoop.fs.s3a.secret.key": "dummy_for_moto",
+                "spark.hadoop.fs.s3.impl.disable.cache": "true",
+                "spark.hadoop.fs.s3a.impl.disable.cache": "true",
             },
         )
 
     @classmethod
+    @override
     def tearDown(self):
         self.spark.stop()
         self.motoServer.stop()
@@ -458,6 +459,7 @@ class TestMockS3WithDummyAuth(unittest.TestCase):
 @needs_spark
 class TestMockS3NoAuth(unittest.TestCase):
     @classmethod
+    @override
     def setUp(self):
         self.motoServer = ThreadedMotoServer(port=0)
         self.motoServer.start()
@@ -467,25 +469,33 @@ class TestMockS3NoAuth(unittest.TestCase):
             spark_platform=SparkPlatform.LOCAL,
             app_name="MockS3NoAuth",
             extra_spark_conf={
-                "spark.hadoop.fs.s3a.endpoint": f"{self.motoServerEndpoint}"
+                "spark.hadoop.fs.s3a.endpoint": f"{self.motoServerEndpoint}",
+                "spark.hadoop.fs.s3.impl.disable.cache": "true",
+                "spark.hadoop.fs.s3a.impl.disable.cache": "true",
+                "spark.hadoop.fs.s3a.aws.credentials.provider": (
+                    "org.apache.hadoop.fs.s3a.AnonymousAWSCredentialsProvider"
+                ),
             },
         )
 
     @classmethod
+    @override
     def tearDown(self):
         self.spark.stop()
         self.motoServer.stop()
 
-    @set_initial_no_auth_action_count  # disables authentication
     @mock_aws
     def testS3AccessFromSpark(self):
         s3_client = boto3.client(
             "s3", region_name="us-east-1", endpoint_url=self.motoServerEndpoint
         )
         bucket = "mock-bucket"
-        s3_client.create_bucket(Bucket=bucket)
+        s3_client.create_bucket(Bucket=bucket, ACL="public-read")
         s3_client.put_object(
-            Bucket=bucket, Key="data/test.csv", Body="id,name\n1,Alice\n2,Bob"
+            Bucket=bucket,
+            Key="data/test.csv",
+            Body="id,name\n1,Alice\n2,Bob",
+            ACL="public-read",
         )
 
         s3_path = "s3://mock-bucket/data/test.csv"

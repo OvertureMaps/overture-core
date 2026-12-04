@@ -1,8 +1,7 @@
 """Overture Iceberg support.
 
-This package re-exports the catalog configuration API. The table registry and
-the OSM history tag helpers are submodules: ``overture_core.iceberg.tables`` and
-``overture_core.iceberg.osm_history``.
+This package re-exports the catalog configuration API. The durable-table
+registry is the ``overture_core.iceberg.tables`` submodule.
 """
 
 from overture_core.iceberg.catalog import (
@@ -15,10 +14,12 @@ from overture_core.iceberg.catalog import (
     CatalogBinding,
     CatalogKind,
     CatalogSpec,
+    MissingTags,
     Platform,
     get_current_snapshot_id,
     load_iceberg_table,
     render_catalog,
+    resolve_tags,
 )
 
 __all__ = [
@@ -31,8 +32,10 @@ __all__ = [
     "CatalogBinding",
     "CatalogKind",
     "CatalogSpec",
+    "MissingTags",
     "Platform",
     "get_current_snapshot_id",
     "load_iceberg_table",
     "render_catalog",
+    "resolve_tags",
 ]

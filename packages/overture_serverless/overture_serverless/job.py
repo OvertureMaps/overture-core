@@ -10,13 +10,14 @@ iteration.
 
 import json
 from abc import ABC, abstractmethod
+from typing import Any
 
 
 class ServerlessPythonJob(ABC):
     def __init__(self) -> None:
-        self._params: dict = {}
+        self._params: dict[str, Any] = {}
 
-    def run(self, params: "str | dict" = "{}") -> None:
+    def run(self, params: "str | dict[str, Any]" = "{}") -> None:
         print(f"Starting job {self.__class__.__name__}")
         self._params = json.loads(params) if isinstance(params, str) else params
         if not isinstance(self._params, dict):

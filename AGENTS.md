@@ -12,7 +12,7 @@ Monorepo of independently released Python packages under `packages/`, managed wi
 
 ## Typing
 
-Type checking uses [ty](https://docs.astral.sh/ty/). It is scoped per package in `[tool.ty.src] include`, so adding a module to the checked set is opt-in. Today only the `overture_core` iceberg subpackage and its tests are included.
+Type checking uses [ty](https://docs.astral.sh/ty/). It is scoped per package in `[tool.ty.src] include`, so adding a module to the checked set is opt-in. The `types` job in `.github/workflows/lint.yml` runs it for every package.
 
 - Run it from the package directory: `uvx ty check`. The config, including the enabled opt-in rules, is in that package's `pyproject.toml`.
 - Annotate every function in a checked module, including `-> None` on `__init__` and `__post_init__`.

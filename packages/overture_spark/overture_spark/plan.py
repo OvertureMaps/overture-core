@@ -45,7 +45,7 @@ class PlanTooLargeError(AssertionError):
 _CHUNK = 1_000_000
 
 
-def _utf16_len(text: str, end: int = None) -> int:
+def _utf16_len(text: str, end: int | None = None) -> int:
     """Length of ``text[:end]`` in JVM ``String`` units (UTF-16 code units).
 
     Encodes bounded chunks, so temporary memory stays O(chunk) however large

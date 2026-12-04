@@ -1,6 +1,7 @@
 """Unit tests for Azure Blob helpers."""
 
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -82,5 +83,6 @@ class TestClearContentMd5:
                 [_blob("release/v1/a", md5=b"x")],
                 set_headers_side_effect=OSError("nope"),
             )
-        assert info.value.result.cleared == 0
-        assert info.value.result.errors == ["release/v1/a: nope"]
+        exc: Any = info.value
+        assert exc.result.cleared == 0
+        assert exc.result.errors == ["release/v1/a: nope"]

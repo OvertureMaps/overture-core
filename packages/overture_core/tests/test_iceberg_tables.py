@@ -114,20 +114,26 @@ def test_params_must_match_placeholders(name, params):
         table_ref(name, **params)
 
 
+@pytest.mark.parametrize(
+    ("namespace", "params", "label"),
+    [
+        ("dev.user", {}, "namespace"),
+        ("dev-user", {}, "namespace"),
+        ("", {"theme": "places.v2", "table_type": "place"}, "theme"),
+    ],
+)
+def test_rejects_non_identifier_inputs(namespace, params, label):
+    name = "corpus" if params else "embeddings"
+    with pytest.raises(ValueError, match=f"{label} .* letters, digits and underscores"):
+        table_ref(name, namespace, **params)
+
+
 def test_table_ref_is_frozen():
     with pytest.raises(AttributeError):
         table_ref("embeddings").table = "other"  # ty: ignore[invalid-assignment]
 
 
 class TestTableSpec:
-    def test_rejects_unknown_catalog(self):
-        with pytest.raises(ValueError, match="unknown catalog"):
-            TableSpec("t", "other_catalog", "db", "t", "table")  # ty: ignore[invalid-argument-type]
-
-    def test_rejects_unknown_dev_prefix(self):
-        with pytest.raises(ValueError, match="unknown dev_prefix"):
-            TableSpec("t", "s3tables_catalog", "db", "t", "schema")  # ty: ignore[invalid-argument-type]
-
     def test_placeholders_span_database_and_table(self):
         spec = TableSpec("t", "iceberg_catalog", "corpus_{theme}", "{kind}", "none")
         assert spec.placeholders == {"theme", "kind"}

@@ -5,6 +5,7 @@ logical name and a developer namespace into the catalog, database and table
 identifiers, so no caller re-implements the namespacing rule.
 """
 
+import re
 import tomllib
 from dataclasses import dataclass
 from functools import cache
@@ -17,6 +18,7 @@ from overture_core.iceberg.catalog import CatalogAlias
 DevPrefix = Literal["table", "database", "none"]
 
 _FIELDS = frozenset({"catalog", "database", "table", "dev_prefix"})
+_IDENTIFIER = re.compile(r"\w+", re.ASCII)
 
 
 def _is_catalog(value: object) -> TypeGuard[CatalogAlias]:
@@ -36,12 +38,6 @@ class TableSpec:
     database: str
     table: str
     dev_prefix: DevPrefix
-
-    def __post_init__(self) -> None:
-        if not _is_catalog(self.catalog):
-            raise ValueError(f"{self.name!r}: unknown catalog {self.catalog!r}")
-        if not _is_dev_prefix(self.dev_prefix):
-            raise ValueError(f"{self.name!r}: unknown dev_prefix {self.dev_prefix!r}")
 
     @property
     def placeholders(self) -> frozenset[str]:
@@ -123,8 +119,9 @@ def table_ref(name: str, namespace: str = "", **params: str) -> TableRef:
         **params: Values for the entry's ``{placeholders}``, such as ``theme``.
 
     Raises:
-        ValueError: *name* is not registered, or *params* do not match the
-            entry's placeholders.
+        ValueError: *name* is not registered, *params* do not match the
+            entry's placeholders, or *namespace* or a param value is not made
+            of letters, digits and underscores.
     """
     spec = _registry().get(name)
     if spec is None:
@@ -136,6 +133,11 @@ def table_ref(name: str, namespace: str = "", **params: str) -> TableRef:
             f"Iceberg table {name!r} takes {sorted(spec.placeholders)}, "
             f"got {sorted(params)}"
         )
+    for label, value in {"namespace": namespace, **params}.items():
+        if value and not _IDENTIFIER.fullmatch(value):
+            raise ValueError(
+                f"{label} {value!r} must contain only letters, digits and underscores"
+            )
 
     database = spec.database.format(**params)
     table = spec.table.format(**params)

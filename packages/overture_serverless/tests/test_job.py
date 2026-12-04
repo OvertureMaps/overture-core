@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import pytest
+from typing_extensions import override
 
 from overture_serverless.job import ServerlessPythonJob
 
 
 class _EchoJob(ServerlessPythonJob):
+    @override
     def execute_job(self) -> None:
         self.value = self.get_param("value", default=None, is_required=False)
 

@@ -1,8 +1,10 @@
 import re
 import struct
 import unittest
+from typing import Any, cast
 
 import pytest
+from typing_extensions import override
 
 from overture_spark.bbox import BBOX_FIELDS, bbox_from_geometry_sql
 
@@ -12,7 +14,7 @@ try:
     from overture_spark.job import SparkSedonaJob
 except ImportError:
     pyspark = None
-    SparkSedonaJob = None
+    SparkSedonaJob = cast("Any", None)
 
 needs_spark = pytest.mark.skipif(
     pyspark is None, reason="pyspark not installed; requires the sql-spark extra"
@@ -98,6 +100,7 @@ class TestBboxSql(unittest.TestCase):
 @needs_spark
 class TestBboxInSpark(unittest.TestCase):
     @classmethod
+    @override
     def setUpClass(cls):
         class JobTest(SparkSedonaJob):
             def execute_job(self):
@@ -137,6 +140,7 @@ class TestBboxInSpark(unittest.TestCase):
 
         cls.result = JobTest().run(params={})
 
+    @override
     def setUp(self):
         self.assertTrue(
             self.result.isSuccess, msg="\n".join(self.result.exception_traceback)

@@ -1,0 +1,3 @@
+# Shared ty config; pass with `--config-file ty.toml --project packages/<pkg>`
+# and `--python packages/<pkg>/.venv` so third-party imports resolve.
+# Default rule set: every default-error rule must stay at zero.

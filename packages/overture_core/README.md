@@ -18,10 +18,10 @@ Heavier dependencies are optional extras, so consumers on constrained runtimes (
 
 | Extra | Needed for |
 | --- | --- |
-| `stac` | `stac.job.PublishStac`, `stac.catalog.build_release_catalog` (`stac.latest_release_job.LatestRelease` works without it) |
+| `stac` | The `stac` jobs and catalog helpers that need `overture-stac` (modules that don't import it work without the extra) |
 | `azure` | `cloud.azure` |
-| `maproulette` | `apis.maproulette.MapRouletteClient` |
-| `compression` | `deflate64.enable_zipfile_deflate64` |
+| `maproulette` | The MapRoulette client in `apis` |
+| `compression` | `deflate64` |
 | `test-area` | `test_area` with a WKT area (a bbox needs no extra) |
 | `iceberg` | `iceberg.load_iceberg_table`, `iceberg.get_current_snapshot_id` (includes `pyarrow`, which pyiceberg needs for S3 FileIO) |
 | `sql-spark`, `sql-trino` | The SQL-engine test lanes only |
@@ -42,25 +42,25 @@ covers it; only add a new row/module when nothing existing fits.
 
 | Module | Scope |
 | --- | --- |
-| `uuids` | Pure Python, Spark-free UUID generation for any UUID version, current or future RFC. |
+| `uuids` | Pure Python, Spark-free UUID generation for any UUID version. |
 | `uuids_sql` | SQL-string equivalents of `uuids`, for computing UUID columns server-side in Spark or Trino instead of round-tripping through a Python UDF. |
 | `spark_sql` | Spark SQL table-creation strings from caller-owned column definitions, rendered with SQLGlot without importing Spark or Arrow. |
 | `strings_sql` | SQL expressions that make string values satisfy the Overture schema's string constraints (e.g. `StrippedString`), computed in-query instead of through a Python UDF. |
 | `versioning` | Deriving a consistent dated version string for sources that don't publish explicit version metadata. |
-| `iceberg` | Iceberg support: catalog configuration for Spark and pyiceberg (`iceberg`), the durable-table registry and namespace resolver (`iceberg.tables`, data in `tables.toml`; register durable tables only), and OSM history tag helpers (`iceberg.osm_history`). |
-| [`cloud`](overture_core/cloud/README.md) | Cloud helpers: provider-agnostic code plus one subpackage per vendor (`aws`, `azure`, `databricks`). |
-| `pypi` | Provider-agnostic PyPI package download/publish helpers, usable against any index. |
-| `apis` | Clients for third-party HTTP APIs, one module per vendor (`apis.tomtom`, `apis.maproulette`, and `apis.github`, which mints GitHub App installation tokens from a PEM in Secrets Manager; see the [reference doc](https://github.com/OvertureMaps/omf-github-terraform/blob/main/docs/github-app-tokens.md)). Anything that's not a cloud platform but still an external service belongs here. |
-| `urls` | Generic URL string utilities not tied to any specific service or cloud provider. |
-| `file_io` | Stdlib-only file readers (CSV, TSV, JSON) and `NonSeekableReader`, a read-only stream wrapper that makes boto3 `upload_fileobj` stream a ZIP entry once. Currently reads data files shipped inside a Python package, including from a zipped wheel. No Spark or pandas, so usable in UDF setup on workers. |
-| `deflate64` | Letting the stdlib `zipfile` read Deflate64 (method 9) archives, such as Windows-built vendor zips, which it otherwise rejects. Patches `zipfile` process-wide. |
-| `bbox` | Validating and safely rendering an optional bounding-box string param ("min_lon,min_lat,max_lon,max_lat", `''` = full planet), shared by any entry point that accepts one. |
-| `test_area` | Validating an optional test-area string param (a bbox or a `POLYGON` / `MULTIPOLYGON` WKT, `''` = full planet) that scopes a dev or test run to a region, and deriving its envelope and polygon WKT, shared by any entry point that accepts one. |
-| `stac` | STAC catalog reads/writes and the jobs that publish them (see [Jobs](#jobs)). `stac.release.resolve_release` picks which public release to use: a pinned release, else the one the STAC catalog marks as latest, else (only when the caller allows it) the newest in the release bucket. |
+| `sprint` | Sprint calendar date math (sprints run Sunday to Saturday). Standard library only. |
+| `iceberg` | Iceberg support: catalog configuration for Spark and pyiceberg (`iceberg`), and the durable-table registry and namespace resolver (`iceberg.tables`, data in `tables.toml`; register durable tables only). |
+| [`cloud`](overture_core/cloud/README.md) | Cloud helpers: provider-agnostic code plus one subpackage per vendor. |
+| `pypi` | Provider-agnostic Python package index helpers, usable against any index. |
+| `apis` | Clients and request/payload helpers for third-party services, one module per vendor. Anything that's not a cloud platform but still an external service belongs here. || `urls` | Generic URL string utilities not tied to any specific service or cloud provider. |
+| `file_io` | Stdlib-only file readers and stream wrappers, including for data files shipped inside a Python package. No Spark or pandas, so usable in UDF setup on workers. |
+| `deflate64` | Letting the stdlib `zipfile` read archives it otherwise rejects, such as Windows-built vendor zips. Patches `zipfile` process-wide. |
+| `bbox` | Validating and safely rendering an optional bounding-box string param, shared by any entry point that accepts one. |
+| `test_area` | Validating an optional test-area string param that scopes a dev or test run to a region, and deriving geometry from it, shared by any entry point that accepts one. |
+| `stac` | STAC catalog reads/writes, release resolution, and the jobs that publish them (see [Jobs](#jobs)). |
 | `data` | Describing a data location and its sync configuration, independent of the mechanism used to move it. |
 | `docs` | Automating docs-repo updates for a release, via a GitHub App. |
-| `artifacts` | The `MetadataArtifact` base for files derived from a bundle's `metadata.json`, the tree-search helpers they use, and a registry that other packages add their artifacts to. This package registers none. |
-| `bundle` | The lifecycle and S3 layout for pipeline-managed bundles: `data/`, `metadata.json` and a `success` marker under Hive-style partitions, with components, status, partition resolution and retention/cleanup; `bundle.registry` maps an S3 path to its bundle type. A provider-dropped raw input may have only data and a `success` marker, without `metadata.json`; it need not have been initialized as a pipeline-managed bundle. Storage uses a pluggable `BundleStore` (S3 by default; in-memory for tests and offline tools). The caller supplies bucket/namespace choices, the metadata writer, and any provider/resource provenance. |
+| `artifacts` | The base for files derived from a bundle's `metadata.json`, and a registry that other packages add their artifacts to. This package registers none. |
+| `bundle` | The lifecycle and S3 layout for pipeline-managed bundles: data, metadata and a `success` marker under Hive-style partitions, plus the tooling around them (status, registry, retention, diffs, publication records). Storage is a pluggable `BundleStore`. The caller supplies bucket/namespace choices, the metadata writer, and any provenance. |
 
 ## Jobs
 
