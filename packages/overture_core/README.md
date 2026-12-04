@@ -49,6 +49,7 @@ covers it; only add a new row/module when nothing existing fits.
 | `versioning` | Deriving a consistent dated version string for sources that don't publish explicit version metadata. |
 | `iceberg` | Shared Iceberg + Sedona catalog configuration, reusable across platforms/engines, and a pyiceberg table loader. |
 | `iceberg_tables` | Registry of durable Iceberg tables (`iceberg_tables.toml`) and the resolver that applies the developer-namespace rule. Register durable tables only. |
+| `osm_history` | Tag naming and lookup for the OSM full-history Iceberg table. |
 | [`cloud`](overture_core/cloud/README.md) | Cloud helpers: provider-agnostic code plus one subpackage per vendor (`aws`, `azure`, `databricks`). |
 | `pypi` | Provider-agnostic PyPI package download/publish helpers, usable against any index. |
 | `apis` | Clients for third-party HTTP APIs, one module per vendor (`apis.tomtom`, `apis.maproulette`, and `apis.github`, which mints GitHub App installation tokens from a PEM in Secrets Manager; see the [reference doc](https://github.com/OvertureMaps/omf-github-terraform/blob/main/docs/github-app-tokens.md)). Anything that's not a cloud platform but still an external service belongs here. |
