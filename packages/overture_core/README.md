@@ -46,6 +46,7 @@ covers it; only add a new row/module when nothing existing fits.
 | `spark_sql` | Spark SQL table-creation strings from caller-owned column definitions, rendered with SQLGlot without importing Spark or Arrow. |
 | `strings_sql` | SQL expressions that make string values satisfy the Overture schema's string constraints (e.g. `StrippedString`), computed in-query instead of through a Python UDF. |
 | `versioning` | Deriving a consistent dated version string for sources that don't publish explicit version metadata. |
+| `sprint` | Sprint calendar date math (sprints run Sunday to Saturday): the current and next sprint-reset day, the last sprint day, and the reset's OSM snapshot day. Standard library only. |
 | `iceberg` | Shared Iceberg + Sedona catalog configuration, reusable across platforms/engines. |
 | [`cloud`](overture_core/cloud/README.md) | Cloud helpers: provider-agnostic code plus one subpackage per vendor (`aws`, `azure`, `databricks`). |
 | `pypi` | Provider-agnostic PyPI package download/publish helpers, usable against any index. |
