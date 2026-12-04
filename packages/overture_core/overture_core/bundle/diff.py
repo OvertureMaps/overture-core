@@ -127,6 +127,10 @@ class BundleDiff:
 
         prev_param = (prev_bundle_uri or "auto").strip()
         if prev_param and prev_param != "auto":
+            if not prev_param.startswith("s3://"):
+                raise ValueError(
+                    f"prev_bundle_uri must be an s3:// URI or 'auto', got: {prev_param}"
+                )
             prev_base_uri: str | None = prev_param.rstrip("/")
             baseline_kind = "manual"
         else:
@@ -202,11 +206,14 @@ class BundleDiff:
             .read()
         )
         verdict: Verdict = json.loads(body)
+        if not isinstance(verdict, dict):
+            raise ValueError("verdict.json must be a JSON object")
 
         severity = verdict.get("severity")
         if severity not in VERDICT_SEVERITIES:
             raise ValueError(f"verdict.json has invalid severity: {severity!r}")
-        if not verdict.get("summary"):
+        summary = verdict.get("summary")
+        if not isinstance(summary, str) or not summary.strip():
             raise ValueError("verdict.json is missing 'summary'")
         findings = verdict.get("findings")
         if not isinstance(findings, list) or not all(
@@ -291,10 +298,17 @@ class BundleDiff:
                     return value
             return ""
 
-        notes = [
-            "• " + sb.escape(sb.clip(note_text(finding), SLACK_NOTE_MAX_CHARS))
+        texts = [
+            note_text(finding)
             for finding in verdict.get("findings", [])
             if finding.get("severity") in ("notable", "critical")
+        ]
+        # A finding with no usable text is skipped, so the summary fallback
+        # below still explains the alert.
+        notes = [
+            "• " + sb.escape(sb.clip(text, SLACK_NOTE_MAX_CHARS))
+            for text in texts
+            if text
         ]
         if len(notes) > MAX_SLACK_FINDINGS:
             extra = len(notes) - MAX_SLACK_FINDINGS
@@ -323,7 +337,10 @@ class BundleDiff:
         title, partitions = self._slack_title_and_partitions()
         blocks = [sb.header(f"{emoji} {title}: {severity.upper()}")]
 
-        meta = [f"*{key.capitalize()}:* {value}" for key, value in partitions.items()]
+        meta = [
+            f"*{sb.escape(key.capitalize())}:* {sb.escape(value)}"
+            for key, value in partitions.items()
+        ]
         if severity == "critical" and watchers_user_group:
             meta.append(f"*CC:* <!subteam^{watchers_user_group}>")
         if meta:

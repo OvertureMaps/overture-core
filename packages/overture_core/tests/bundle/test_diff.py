@@ -81,6 +81,10 @@ class TestResolve:
         with pytest.raises(ValueError, match="must be an s3:// URI"):
             _resolve(new_bundle_uri="/local/path")
 
+    def test_rejects_non_s3_manual_baseline(self) -> None:
+        with pytest.raises(ValueError, match="prev_bundle_uri must be an s3://"):
+            _resolve(prev="/local/baseline")
+
     def test_rejects_non_s3_reports_root(self) -> None:
         with pytest.raises(ValueError, match="reports_root_uri must be an s3://"):
             _resolve(reports_root_uri="scratch/bundle_diffs")
@@ -115,7 +119,7 @@ def _s3_returning(payload: bytes) -> MagicMock:
 
 
 class TestLoadVerdict:
-    def _load(self, verdict: dict[str, Any]) -> dict[str, Any]:
+    def _load(self, verdict: Any) -> dict[str, Any]:
         with patch(
             "boto3.client", return_value=_s3_returning(json.dumps(verdict).encode())
         ):
@@ -137,6 +141,14 @@ class TestLoadVerdict:
     def test_missing_summary(self) -> None:
         with pytest.raises(ValueError, match="missing 'summary'"):
             self._load({"severity": "ok", "findings": []})
+
+    def test_summary_must_be_a_string(self) -> None:
+        with pytest.raises(ValueError, match="missing 'summary'"):
+            self._load({"severity": "ok", "summary": ["x"], "findings": []})
+
+    def test_verdict_must_be_an_object(self) -> None:
+        with pytest.raises(ValueError, match="must be a JSON object"):
+            self._load([])
 
     def test_findings_must_be_list(self) -> None:
         with pytest.raises(ValueError, match="'findings' must be objects"):
@@ -302,6 +314,16 @@ class TestSlackBlocks:
         }
         notes = _notes(_resolve().slack_blocks(self.VERDICT | {"findings": [finding]}))
         assert notes == ["• count dropped"]
+
+    def test_textless_findings_fall_back_to_summary(self) -> None:
+        finding = {"check": "c", "headline": "  ", "severity": "critical"}
+        verdict = self.VERDICT | {"severity": "critical", "findings": [finding]}
+        assert _notes(_resolve().slack_blocks(verdict)) == ["counts shifted"]
+
+    def test_partition_values_are_escaped(self) -> None:
+        diff = _resolve(new_bundle_uri="s3://prod/theme_stage/theme=<!channel>/run=B")
+        meta = diff.slack_blocks(self.VERDICT)[1]["text"]["text"]
+        assert meta == "*Theme:* &lt;!channel&gt;\n*Run:* B"
 
     def test_escaped_notes_split_across_sections(self) -> None:
         headline = "<" * SLACK_NOTE_MAX_CHARS
