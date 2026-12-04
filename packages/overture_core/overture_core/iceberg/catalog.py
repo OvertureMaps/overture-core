@@ -311,6 +311,10 @@ def load_iceberg_table(
         and key.removeprefix(prefix) not in _SPARK_ONLY_OPTIONS
     }
 
+    # render_catalog sets rest.signing-region only for S3 Tables. Without it
+    # pyiceberg signs with the process region, which breaks a catalog in another.
+    catalog_options.setdefault("rest.signing-region", region)
+
     catalog = load_catalog(catalog_alias, **catalog_options)
     try:
         return catalog.load_table(f"{namespace}.{table_name}")

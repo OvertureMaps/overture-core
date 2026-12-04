@@ -301,6 +301,20 @@ class TestLoadIcebergTable:
 
         assert fake_pyiceberg.call_args.args[0] == "iceberg_catalog"
         assert fake_pyiceberg.call_args.kwargs["warehouse"] == _ACCOUNT
+        assert fake_pyiceberg.call_args.kwargs["rest.signing-region"] == _REGION
+
+    def test_glue_binding_signs_with_its_own_region(self, _aws_ctx, fake_pyiceberg):
+        binding = CatalogBinding(
+            spec=CatalogSpec("prod_glue", CatalogKind.GLUE_DATA_CATALOG),
+            aws_account_id="999999999999",
+            aws_region="eu-west-1",
+        )
+
+        load_iceberg_table("prod_glue.corpus_places.place", catalog_bindings=[binding])
+
+        options = fake_pyiceberg.call_args.kwargs
+        assert options["uri"] == "https://glue.eu-west-1.amazonaws.com/iceberg"
+        assert options["rest.signing-region"] == "eu-west-1"
 
     def test_missing_table_returns_none(self, _aws_ctx, fake_pyiceberg):
         fake_pyiceberg.return_value.load_table.side_effect = NoSuchTableError("gone")
