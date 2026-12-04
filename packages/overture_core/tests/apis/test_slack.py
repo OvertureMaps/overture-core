@@ -84,6 +84,23 @@ class TestLayout:
             ["dry_run", "False"],
         ]
 
+    def test_kv_table_caps_rows_and_notes_the_rest(self) -> None:
+        table = sb.kv_table({f"k{i}": "v" for i in range(150)})
+        rows = table["rows"]
+        assert len(rows) == sb.TABLE_MAX_ROWS
+        last = [c["elements"][0]["elements"][0]["text"] for c in rows[-1]]
+        assert last == ["…", "52 more not shown"]
+
+    def test_kv_table_keeps_exactly_the_max_rows(self) -> None:
+        table = sb.kv_table({f"k{i}": "v" for i in range(sb.TABLE_MAX_ROWS - 1)})
+        assert len(table["rows"]) == sb.TABLE_MAX_ROWS
+        assert "more not shown" not in "".join(sb.all_text([table]))
+
+    def test_kv_table_caps_total_characters(self) -> None:
+        table = sb.kv_table({f"k{i}": "x" * 1000 for i in range(20)})
+        assert sum(len(text) for text in sb.all_text([table])) <= sb.TABLE_MAX_CHARS
+        assert "more not shown" in "".join(sb.all_text([table]))
+
 
 class TestAllText:
     def test_flattens_every_block_kind(self) -> None:

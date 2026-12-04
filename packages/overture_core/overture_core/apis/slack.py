@@ -21,6 +21,10 @@ CONTEXT_MAX_ELEMENTS = 10
 BUTTON_TEXT_MAX_CHARS = 75
 URL_MAX_CHARS = 3000
 ACTIONS_MAX_ELEMENTS = 25
+TABLE_MAX_ROWS = 100
+TABLE_MAX_CHARS = 10_000
+# Cells of the "… N more not shown" row, with room for a six-digit count.
+_TABLE_OMITTED_CHARS = len("…") + len("999999 more not shown")
 
 COLOR_GREEN = "good"
 COLOR_AMBER = "warning"
@@ -138,9 +142,34 @@ def kv_table(items: dict[str, Any]) -> Block:
             ],
         }
 
-    rows = [[cell("Parameter", bold=True), cell("Value", bold=True)]]
-    rows.extend([cell(str(key)), cell(str(value))] for key, value in items.items())
+    header_row = [cell("Parameter", bold=True), cell("Value", bold=True)]
+    pairs = [(str(key), str(value)) for key, value in items.items()]
+    if _table_fits(pairs):
+        kept, omitted = pairs, 0
+    else:
+        kept, omitted = _table_head(pairs)
+    rows = [header_row]
+    rows.extend([cell(key), cell(value)] for key, value in kept)
+    if omitted:
+        rows.append([cell("…"), cell(f"{omitted} more not shown")])
     return {"type": "table", "rows": rows}
+
+
+def _table_fits(pairs: list[tuple[str, str]]) -> bool:
+    chars = len("ParameterValue") + sum(len(k) + len(v) for k, v in pairs)
+    return len(pairs) < TABLE_MAX_ROWS and chars <= TABLE_MAX_CHARS
+
+
+def _table_head(pairs: list[tuple[str, str]]) -> tuple[list[tuple[str, str]], int]:
+    """Leading pairs that leave room for the header and the omitted-rows row."""
+    kept: list[tuple[str, str]] = []
+    chars = len("ParameterValue") + _TABLE_OMITTED_CHARS
+    for key, value in pairs:
+        chars += len(key) + len(value)
+        if len(kept) + 2 >= TABLE_MAX_ROWS or chars > TABLE_MAX_CHARS:
+            break
+        kept.append((key, value))
+    return kept, len(pairs) - len(kept)
 
 
 def all_text(blocks: list[Block]) -> list[str]:
