@@ -89,10 +89,18 @@ compression = [
 test-area = [
     "shapely>=2.0.4",
 ]
+# iceberg.load_iceberg_table imports pyiceberg lazily; only consumers that read
+# Iceberg metadata outside Spark need it. rest-sigv4 signs requests to the AWS
+# Glue and S3 Tables REST endpoints. pyarrow supplies the S3 FileIO that
+# load_table needs to read metadata; without it loading fails with "Could not
+# initialize FileIO".
+iceberg = [
+    "pyiceberg[rest-sigv4,pyarrow]>=0.9.0",
+]
 dev = [
     "pytest>=9.1.1",
     "pytest-cov>=7.0.0",
-    "overture-core[stac,azure,maproulette,compression,test-area]",
+    "overture-core[stac,azure,maproulette,compression,test-area,iceberg]",
     # Renders BBOX_WKT_JINJA in tests the way consumers' templating
     # engines (e.g. Airflow) would.
     "jinja2>=3.0",
@@ -117,6 +125,9 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 include = ["overture_core*"]
 
+[tool.setuptools.package-data]
+"overture_core.iceberg" = ["*.toml"]
+
 [tool.setuptools_scm]
 root = "../.."
 tag_regex = "^overture_core-v(?P<version>.*)$"
@@ -137,11 +148,16 @@ markers = [
     "trino: requires a running Trino coordinator (overture-core[sql-trino]); run via the sql-engines CI workflow, not routine local pytest.",
 ]
 
-# ty is checked on the sprint, bundle diff, publication and Block Kit modules
-# and their tests only, with the opt-in rules that catch real mistakes.
+# ty is checked on the iceberg subpackage, the sprint, bundle diff, publication
+# and Block Kit modules, and their tests only, with the opt-in rules that catch
+# real mistakes. truthiness-test-of-none-union stays off: the `if not bucket`
+# checks in iceberg deliberately treat an empty string as unset.
 # Run: uvx ty check
 [tool.ty.src]
 include = [
+    "overture_core/iceberg",
+    "tests/test_iceberg.py",
+    "tests/test_iceberg_tables.py",
     "overture_core/sprint.py",
     "tests/test_sprint.py",
     "overture_core/apis/slack.py",

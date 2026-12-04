@@ -23,6 +23,7 @@ Heavier dependencies are optional extras, so consumers on constrained runtimes (
 | `maproulette` | The MapRoulette client in `apis` |
 | `compression` | `deflate64` |
 | `test-area` | `test_area` with a WKT area (a bbox needs no extra) |
+| `iceberg` | `iceberg.load_iceberg_table`, `iceberg.get_current_snapshot_id` (includes `pyarrow`, which pyiceberg needs for S3 FileIO) |
 | `sql-spark`, `sql-trino` | The SQL-engine test lanes only |
 
 `cloud.aws.object.read_parquet_prefix` needs a `pyarrow` of your choosing on the path. Optional provider SDKs stay out of the base dependencies: add an extra and import the SDK lazily inside the helper.
@@ -47,11 +48,10 @@ covers it; only add a new row/module when nothing existing fits.
 | `strings_sql` | SQL expressions that make string values satisfy the Overture schema's string constraints (e.g. `StrippedString`), computed in-query instead of through a Python UDF. |
 | `versioning` | Deriving a consistent dated version string for sources that don't publish explicit version metadata. |
 | `sprint` | Sprint calendar date math (sprints run Sunday to Saturday). Standard library only. |
-| `iceberg` | Shared Iceberg and Sedona catalog configuration, reusable across platforms and engines. |
+| `iceberg` | Iceberg support: catalog configuration for Spark and pyiceberg (`iceberg`), and the durable-table registry and namespace resolver (`iceberg.tables`, data in `tables.toml`; register durable tables only). |
 | [`cloud`](overture_core/cloud/README.md) | Cloud helpers: provider-agnostic code plus one subpackage per vendor. |
 | `pypi` | Provider-agnostic Python package index helpers, usable against any index. |
-| `apis` | Clients and request/payload helpers for third-party services, one module per vendor. Anything that's not a cloud platform but still an external service belongs here. |
-| `urls` | Generic URL string utilities not tied to any specific service or cloud provider. |
+| `apis` | Clients and request/payload helpers for third-party services, one module per vendor. Anything that's not a cloud platform but still an external service belongs here. || `urls` | Generic URL string utilities not tied to any specific service or cloud provider. |
 | `file_io` | Stdlib-only file readers and stream wrappers, including for data files shipped inside a Python package. No Spark or pandas, so usable in UDF setup on workers. |
 | `deflate64` | Letting the stdlib `zipfile` read archives it otherwise rejects, such as Windows-built vendor zips. Patches `zipfile` process-wide. |
 | `bbox` | Validating and safely rendering an optional bounding-box string param, shared by any entry point that accepts one. |
