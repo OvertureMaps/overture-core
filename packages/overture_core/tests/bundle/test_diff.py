@@ -138,6 +138,15 @@ class TestLoadVerdict:
         with pytest.raises(ValueError, match="invalid severity"):
             self._load({"severity": "meh", "summary": "x", "findings": []})
 
+    def test_missing_verdict_file(self) -> None:
+        client = MagicMock()
+        client.get_object.side_effect = ClientError(
+            {"Error": {"Code": "NoSuchKey", "Message": "missing"}}, "GetObject"
+        )
+        with patch("boto3.client", return_value=client):
+            with pytest.raises(FileNotFoundError, match="verdict.json not found"):
+                _resolve().load_verdict()
+
     def test_missing_summary(self) -> None:
         with pytest.raises(ValueError, match="missing 'summary'"):
             self._load({"severity": "ok", "findings": []})
@@ -236,6 +245,14 @@ class TestReportReplyFile:
             "title": "Bundle diff report — NOTABLE",
         }
 
+    def test_missing_report_returns_none(self) -> None:
+        client = MagicMock()
+        client.get_object.side_effect = ClientError(
+            {"Error": {"Code": "NoSuchKey", "Message": "missing"}}, "GetObject"
+        )
+        with patch("boto3.client", return_value=client):
+            assert _resolve().report_reply_file(self.VERDICT) is None
+
     def test_fetch_failure_returns_none(self) -> None:
         client = MagicMock()
         client.get_object.side_effect = RuntimeError("boom")
@@ -282,28 +299,38 @@ class TestSlackBlocks:
     }
 
     def test_header_and_partitions(self) -> None:
-        blocks = _resolve().slack_blocks(self.VERDICT)
+        blocks = _resolve().slack_blocks(self.VERDICT, watchers_user_group=None)
         assert blocks[0] == sb.header("🟡 Theme_stage bundle diff: NOTABLE")
         assert blocks[1]["text"]["text"] == "*Theme:* buildings\n*Run:* B"
 
     def test_notes_use_headline_only(self) -> None:
-        notes = _notes(_resolve().slack_blocks(self.VERDICT))
+        notes = _notes(_resolve().slack_blocks(self.VERDICT, watchers_user_group=None))
         assert notes == ["• buildings/building net count -1%"]
-        text = "\n".join(sb.all_text(_resolve().slack_blocks(self.VERDICT)))
+        text = "\n".join(
+            sb.all_text(_resolve().slack_blocks(self.VERDICT, watchers_user_group=None))
+        )
         assert "counts shifted" not in text
         assert "attributed" not in text
         assert "counts.places" not in text
 
     def test_notes_fall_back_to_clipped_detail(self) -> None:
         finding = {"check": "c", "detail": "x" * 500, "severity": "notable"}
-        notes = _notes(_resolve().slack_blocks(self.VERDICT | {"findings": [finding]}))
+        notes = _notes(
+            _resolve().slack_blocks(
+                self.VERDICT | {"findings": [finding]}, watchers_user_group=None
+            )
+        )
         assert len(notes) == 1
         assert len(notes[0]) == len("• ") + SLACK_NOTE_MAX_CHARS
         assert notes[0].endswith("…")
 
     def test_notes_escape_mrkdwn(self) -> None:
         finding = {"headline": "a < b & <!channel>", "severity": "notable"}
-        notes = _notes(_resolve().slack_blocks(self.VERDICT | {"findings": [finding]}))
+        notes = _notes(
+            _resolve().slack_blocks(
+                self.VERDICT | {"findings": [finding]}, watchers_user_group=None
+            )
+        )
         assert notes == ["• a &lt; b &amp; &lt;!channel&gt;"]
 
     def test_non_string_headline_falls_back_to_detail(self) -> None:
@@ -312,17 +339,25 @@ class TestSlackBlocks:
             "detail": "count dropped",
             "severity": "notable",
         }
-        notes = _notes(_resolve().slack_blocks(self.VERDICT | {"findings": [finding]}))
+        notes = _notes(
+            _resolve().slack_blocks(
+                self.VERDICT | {"findings": [finding]}, watchers_user_group=None
+            )
+        )
         assert notes == ["• count dropped"]
 
     def test_textless_findings_fall_back_to_summary(self) -> None:
         finding = {"check": "c", "headline": "  ", "severity": "critical"}
         verdict = self.VERDICT | {"severity": "critical", "findings": [finding]}
-        assert _notes(_resolve().slack_blocks(verdict)) == ["counts shifted"]
+        assert _notes(_resolve().slack_blocks(verdict, watchers_user_group=None)) == [
+            "counts shifted"
+        ]
 
     def test_partition_values_are_escaped(self) -> None:
         diff = _resolve(new_bundle_uri="s3://prod/theme_stage/theme=<!channel>/run=B")
-        meta = diff.slack_blocks(self.VERDICT)[1]["text"]["text"]
+        meta = diff.slack_blocks(self.VERDICT, watchers_user_group=None)[1]["text"][
+            "text"
+        ]
         assert meta == "*Theme:* &lt;!channel&gt;\n*Run:* B"
 
     def test_escaped_notes_split_across_sections(self) -> None:
@@ -331,7 +366,9 @@ class TestSlackBlocks:
             {"check": f"c{i}", "headline": headline, "severity": "notable"}
             for i in range(MAX_SLACK_FINDINGS)
         ]
-        blocks = _resolve().slack_blocks(self.VERDICT | {"findings": findings})
+        blocks = _resolve().slack_blocks(
+            self.VERDICT | {"findings": findings}, watchers_user_group=None
+        )
         assert all(
             len(block["text"]["text"]) <= SLACK_SECTION_LIMIT
             for block in _blocks_of(blocks, "section")
@@ -341,10 +378,14 @@ class TestSlackBlocks:
 
     def test_summary_fallback_when_no_notable_findings(self) -> None:
         verdict = self.VERDICT | {"severity": "ok", "findings": []}
-        assert _notes(_resolve().slack_blocks(verdict)) == ["counts shifted"]
+        assert _notes(_resolve().slack_blocks(verdict, watchers_user_group=None)) == [
+            "counts shifted"
+        ]
 
     def test_link_buttons(self) -> None:
-        (actions,) = _blocks_of(_resolve().slack_blocks(self.VERDICT), "actions")
+        (actions,) = _blocks_of(
+            _resolve().slack_blocks(self.VERDICT, watchers_user_group=None), "actions"
+        )
         labels = [button["text"]["text"] for button in actions["elements"]]
         assert labels == ["View Bundle", "View Baseline (manual)", "View Report"]
         urls = [button["url"] for button in actions["elements"]]
@@ -354,24 +395,30 @@ class TestSlackBlocks:
 
     def test_no_baseline_button_when_prev_missing(self) -> None:
         with patch.object(Bundle, "find_previous_partition", return_value=NO_BASELINE):
-            blocks = _resolve(prev="auto").slack_blocks(self.VERDICT)
+            blocks = _resolve(prev="auto").slack_blocks(
+                self.VERDICT, watchers_user_group=None
+            )
         (actions,) = _blocks_of(blocks, "actions")
         labels = [button["text"]["text"] for button in actions["elements"]]
         assert labels == ["View Bundle", "View Report"]
 
     def test_cost_footer(self) -> None:
-        blocks = _resolve().slack_blocks(self.VERDICT)
+        blocks = _resolve().slack_blocks(self.VERDICT, watchers_user_group=None)
         assert blocks[-1] == sb.context("~$1.32 · 34 turns · 6.0 min")
 
     def test_footer_notes_report_in_thread(self) -> None:
-        blocks = _resolve().slack_blocks(self.VERDICT, report_in_thread=True)
+        blocks = _resolve().slack_blocks(
+            self.VERDICT, report_in_thread=True, watchers_user_group=None
+        )
         assert blocks[-1]["elements"][0]["text"].endswith(
             " · full report in thread :thread:"
         )
 
     def test_no_footer_without_run_meta(self) -> None:
         verdict = {k: v for k, v in self.VERDICT.items() if k != "run_meta"}
-        assert not _blocks_of(_resolve().slack_blocks(verdict), "context")
+        assert not _blocks_of(
+            _resolve().slack_blocks(verdict, watchers_user_group=None), "context"
+        )
 
     def test_critical_mentions_watchers(self) -> None:
         blocks = _resolve().slack_blocks(
@@ -381,7 +428,9 @@ class TestSlackBlocks:
         assert blocks[1]["text"]["text"].endswith("*CC:* <!subteam^S0WATCHERS>")
 
     def test_critical_without_group_has_no_mention(self) -> None:
-        blocks = _resolve().slack_blocks(self.VERDICT | {"severity": "critical"})
+        blocks = _resolve().slack_blocks(
+            self.VERDICT | {"severity": "critical"}, watchers_user_group=None
+        )
         assert "subteam" not in "\n".join(sb.all_text(blocks))
 
     def test_notable_has_no_mention(self) -> None:
@@ -393,7 +442,11 @@ class TestSlackBlocks:
             {"check": f"c{i}", "headline": "x", "severity": "notable"}
             for i in range(40)
         ]
-        notes = _notes(_resolve().slack_blocks(self.VERDICT | {"findings": findings}))
+        notes = _notes(
+            _resolve().slack_blocks(
+                self.VERDICT | {"findings": findings}, watchers_user_group=None
+            )
+        )
         assert len([note for note in notes if note.startswith("•")]) == (
             MAX_SLACK_FINDINGS
         )
@@ -402,7 +455,7 @@ class TestSlackBlocks:
     def test_unparseable_bundle_uri_uses_generic_title(self) -> None:
         diff = _resolve()
         diff.new_base_uri = "s3://prod/theme=a/oops/run=B"
-        blocks = diff.slack_blocks(self.VERDICT)
+        blocks = diff.slack_blocks(self.VERDICT, watchers_user_group=None)
         assert blocks[0] == sb.header("🟡 Bundle diff: NOTABLE")
         assert blocks[1]["type"] == "section"
         assert blocks[1]["text"]["text"].startswith("*Summary notes*")

@@ -17,13 +17,18 @@ from botocore.exceptions import ClientError
 
 from overture_core.apis import slack as sb
 from overture_core.bundle.base import Bundle
-from overture_core.cloud.aws.object import console_url, parse_s3_uri
+from overture_core.bundle.components import DIFF_REPORT
+from overture_core.cloud.aws.object import (
+    console_url,
+    get_object_bytes,
+    parse_s3_uri,
+)
 
 logger = logging.getLogger(__name__)
 
 # Filename of the report copy placed in the bundle root, next to the
 # ``success`` marker. Fixed name: re-diffing a bundle replaces it.
-BUNDLE_REPORT_FILENAME = "bundle_diff_report.md"
+BUNDLE_REPORT_FILENAME = DIFF_REPORT.name
 # Partition keys that identify a bundle lineage; version-like keys
 # (run, schema, version, release) are stripped so diff history accumulates
 # across releases for the same theme/provider/resource.
@@ -35,7 +40,7 @@ SEVERITY_EMOJI = {"ok": "✅", "notable": "🟡", "critical": "🔴"}
 # Slack limits a section block's text to 3,000 characters and a message to
 # 50 blocks; a Slack post that fails is easy to swallow, so an oversized
 # message would silently vanish.
-SLACK_SECTION_LIMIT = 3000
+SLACK_SECTION_LIMIT = sb.SECTION_MAX_CHARS
 # Cap findings shown in Slack; the full list is always in report.md.
 MAX_SLACK_FINDINGS = 15
 SLACK_NOTE_MAX_CHARS = 150
@@ -53,21 +58,13 @@ def slack_section_blocks(lines: list[str]) -> list[sb.Block]:
     blocks: list[sb.Block] = []
     chunk: list[str] = []
     for line in lines:
-        if len(line) > SLACK_SECTION_LIMIT:
-            line = line[: SLACK_SECTION_LIMIT - 2].rstrip() + " …"
+        line = sb.clip(line, SLACK_SECTION_LIMIT)
         if chunk and len("\n".join(chunk + [line])) > SLACK_SECTION_LIMIT:
-            blocks.append(
-                {
-                    "type": "section",
-                    "text": {"type": "mrkdwn", "text": "\n".join(chunk)},
-                }
-            )
+            blocks.append(sb.section("\n".join(chunk)))
             chunk = []
         chunk.append(line)
     if chunk:
-        blocks.append(
-            {"type": "section", "text": {"type": "mrkdwn", "text": "\n".join(chunk)}}
-        )
+        blocks.append(sb.section("\n".join(chunk)))
     return blocks
 
 
@@ -200,11 +197,9 @@ class BundleDiff:
     def load_verdict(self) -> Verdict:
         """Load verdict.json from the report store and enforce the contract."""
         bucket, prefix = parse_s3_uri(self.output_uri)
-        body = (
-            boto3.client("s3")
-            .get_object(Bucket=bucket, Key=f"{prefix}/verdict.json")["Body"]
-            .read()
-        )
+        body = get_object_bytes(bucket, f"{prefix}/verdict.json")
+        if body is None:
+            raise FileNotFoundError(f"verdict.json not found under {self.output_uri}")
         verdict: Verdict = json.loads(body)
         if not isinstance(verdict, dict):
             raise ValueError("verdict.json must be a JSON object")
@@ -322,7 +317,8 @@ class BundleDiff:
         self,
         verdict: Verdict,
         report_in_thread: bool = False,
-        watchers_user_group: str | None = None,
+        *,
+        watchers_user_group: str | None,
     ) -> list[sb.Block]:
         """Block Kit message for a completed diff.
 
@@ -388,15 +384,13 @@ class BundleDiff:
         warning and returns None so it never blocks the verdict message."""
         try:
             bucket, prefix = parse_s3_uri(self.output_uri)
-            report_md = (
-                boto3.client("s3")
-                .get_object(Bucket=bucket, Key=f"{prefix}/report.md")["Body"]
-                .read()
-                .decode()
-            )
+            body = get_object_bytes(bucket, f"{prefix}/report.md")
+            if body is None:
+                logger.warning("report.md not found under %s", self.output_uri)
+                return None
             return {
                 "filename": "report.md",
-                "content": report_md,
+                "content": body.decode(),
                 "title": f"Bundle diff report — {verdict['severity'].upper()}",
             }
         except Exception as exc:  # noqa: BLE001
