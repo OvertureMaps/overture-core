@@ -89,10 +89,12 @@ def update_docs_for_release(
     repo = gh.get_repo(docs_repo)
 
     attr_contents = repo.get_contents(attribution_path, ref=base_branch)
+    assert not isinstance(attr_contents, list)
     attr_current = attr_contents.decoded_content.decode("utf-8")
     attr_changed = attribution_body.rstrip() != attr_current.rstrip()
 
     config_contents = repo.get_contents(config_path, ref=base_branch)
+    assert not isinstance(config_contents, list)
     config_current = config_contents.decoded_content.decode("utf-8")
 
     if not FALLBACK_PATTERN.search(config_current):

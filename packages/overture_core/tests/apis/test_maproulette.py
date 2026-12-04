@@ -4,10 +4,12 @@ import math
 from unittest import mock
 
 import maproulette
+import maproulette.api.errors
 import pandas as pd
 import pytest
 import requests
 import shapely
+import shapely.wkb
 from maproulette.api.errors import HttpError, InvalidJsonError
 
 from overture_core.apis import maproulette as client_module
@@ -28,7 +30,7 @@ def test_simplified_slugifies_name():
 
 
 def test_retrying_client_mounts_retry():
-    client = client_module._retrying_client(_FakeClient, configuration="cfg")
+    client = client_module._retrying_client(_FakeClient, configuration="cfg")  # ty: ignore[invalid-argument-type]
     retry = client.session.get_adapter("https://maproulette.org").max_retries
 
     assert retry.total == 3

@@ -109,6 +109,6 @@ def clear_content_md5(
             f"Failed to clear Content-MD5 on {len(errors)} blob(s); "
             f"first failure: {errors[0]}"
         )
-        exc.result = result
+        exc.result = result  # ty: ignore[missing-attribute]
         raise exc
     return result

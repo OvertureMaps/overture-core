@@ -153,6 +153,7 @@ class TestLocate:
     )
     def test_partial_position(self, path, partitions, next_key):
         loc = DEFAULT_REGISTRY.locate(path)
+        assert loc is not None
         assert loc.bundle_type is ThemePromoteBundle
         assert (loc.namespace, dict(loc.partitions)) == ("ns", partitions)
         assert loc.is_complete is False
@@ -178,6 +179,7 @@ class TestLocate:
     )
     def test_path_inside_a_bundle(self, relative_path, component):
         loc = DEFAULT_REGISTRY.locate(f"s3://bkt/ns/{_TA}/{relative_path}")
+        assert loc is not None
         assert loc.bundle_type is ThemeAssembleBundle
         assert loc.namespace == "ns"
         assert loc.is_complete
@@ -198,6 +200,7 @@ class TestLocate:
     )
     def test_namespace_containing_a_root(self, path, expected, namespace):
         loc = DEFAULT_REGISTRY.locate(path)
+        assert loc is not None
         assert (loc.bundle_type, loc.namespace) == (expected, namespace)
 
     @pytest.mark.parametrize(
@@ -230,6 +233,7 @@ class TestLocate:
 
     def test_keys_may_contain_hash_and_query_characters(self):
         loc = DEFAULT_REGISTRY.locate("s3://bkt/n#s/theme_stage/theme=a?b/run=c#d/e?f")
+        assert loc is not None
         assert (loc.bucket, loc.namespace) == ("bkt", "n#s")
         assert dict(loc.partitions) == {"theme": "a?b", "run": "c#d"}
         assert loc.relative_path == "e?f"
@@ -255,9 +259,13 @@ class TestLocate:
             PARTITION_KEYS = ("run",)
 
         registry = BundleRegistry([Short, Long])
-        assert registry.locate("s3://bkt/a/b/run=1").bundle_type is Long
-        assert registry.locate("s3://bkt/a/run=1").bundle_type is Short
+        long_loc = registry.locate("s3://bkt/a/b/run=1")
+        short_loc = registry.locate("s3://bkt/a/run=1")
+        assert long_loc is not None and short_loc is not None
+        assert long_loc.bundle_type is Long
+        assert short_loc.bundle_type is Short
         loc = registry.locate("s3://bkt/a/b")
+        assert loc is not None
         assert (loc.bundle_type, loc.root_prefix) == (Long, "a/b")
 
 
@@ -314,6 +322,7 @@ class TestBundleFromUri:
         )
         assert bundle.base_uri == expected.base_uri
         assert bundle.partitions == expected.partitions
+        assert isinstance(bundle, ThemePromoteBundle)
         assert bundle.validation_prefix == expected.validation_prefix
 
     def test_bare_key(self):
@@ -327,6 +336,7 @@ class TestBundleFromUri:
             "s3://bkt/ns/release_candidate/release=R/run=a", store=store
         )
         assert bundle.store is store
+        assert isinstance(bundle, ReleaseCandidateBundle)
         assert bundle.is_released()
 
     def test_keys_keep_hash_and_query_characters(self, store):
@@ -336,13 +346,16 @@ class TestBundleFromUri:
         store.write("bkt", f"{base}/released")
         bundle = DEFAULT_REGISTRY.bundle_from_uri(f"s3://bkt/{base}", store=store)
         assert bundle.status().status is BundleStatus.SUCCESS
+        assert isinstance(bundle, ReleaseCandidateBundle)
         assert bundle.is_released()
         assert bundle.age_days(now=lm + dt.timedelta(days=2)) == 2.0
 
     def test_location_bundle(self, store):
         loc = DEFAULT_REGISTRY.locate(f"s3://bkt/{_TA}/data/f")
+        assert loc is not None
         bundle = loc.bundle(store=store)
         assert bundle.store is store
+        assert loc.component is not None
         assert bundle.component_uri(loc.component.name) == f"s3://bkt/{_TA}/data"
 
     def test_partial_path_raises(self):

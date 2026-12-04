@@ -72,6 +72,7 @@ class TestLatestRelease:
         ]
         with patch(PATCH_GET, side_effect=_mcapi(releases=releases)):
             release = McapiClient("key").latest_release()
+        assert release is not None
         assert release.release_id == 2
 
     def test_no_family(self):
@@ -120,7 +121,9 @@ class TestLatestRelease:
 class TestConvenienceWrappers:
     def test_release_and_version(self):
         with patch(PATCH_GET, side_effect=_mcapi()):
-            assert get_latest_orbis_release("key").yyww == "2502"
+            latest = get_latest_orbis_release("key")
+            assert latest is not None
+            assert latest.yyww == "2502"
             assert get_latest_orbis_version("key") == "2502"
 
     def test_request_exception_swallowed(self):

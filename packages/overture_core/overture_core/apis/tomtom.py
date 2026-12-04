@@ -103,7 +103,7 @@ class McapiClient:
             return None
         release_id = latest.get("id")
         try:
-            release_id = int(release_id)
+            release_id = int(release_id)  # ty: ignore[invalid-argument-type]
         except (TypeError, ValueError):
             logger.warning(
                 "MCAPI: missing or non-numeric release id %r for version %r",

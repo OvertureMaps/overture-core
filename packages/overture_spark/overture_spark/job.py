@@ -5,7 +5,7 @@ import time
 import traceback
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import TYPE_CHECKING, Dict, Union
+from typing import TYPE_CHECKING, Any, Dict, Union, cast
 
 from overture_spark import SparkPlatform, getSparkSedonaSession
 from overture_spark.plan import DEFAULT_MAX_PLAN_CHARS, PlanTooLargeError, plan_size
@@ -105,14 +105,14 @@ class SparkSedonaJob(ABC):
 
     def __init__(self):
         self.spark_platform = None
-        self.spark: SparkSession = None
+        self.spark: SparkSession = None  # ty: ignore[invalid-assignment]  # set by init_spark_for_platform
         self.start: float = 0.0
         self.result = self.get_result()
         self.sql = None
 
     def init_spark_for_platform(
         self,
-        spark_platform: SparkPlatform = None,
+        spark_platform: SparkPlatform | None = None,
         extra_spark_conf: Union[str, Dict[str, str]] = "{}",
     ):
         # Lazy: this is the only place SparkSedonaJob touches pyspark directly,
@@ -139,7 +139,7 @@ class SparkSedonaJob(ABC):
 
         return self
 
-    def get_result(self):
+    def get_result(self) -> JobResult:
         # Default implementation of initializing a result
         # This can be overridden by child classes
         return JobResult()
@@ -169,9 +169,9 @@ class SparkSedonaJob(ABC):
         """Verify that the output path is writable before starting processing."""
         output_path = output_path.replace("s3://", "s3a://")
         self.log(f"Checking output path is writable: {output_path}")
-        jvm = self.spark._jvm
+        jvm = cast("Any", self.spark._jvm)
         uri = jvm.java.net.URI(output_path)
-        conf = self.spark._jsc.hadoopConfiguration()
+        conf = cast("Any", self.spark._jsc).hadoopConfiguration()
         fs = jvm.org.apache.hadoop.fs.FileSystem.get(uri, conf)
         dir_path = jvm.org.apache.hadoop.fs.Path(output_path.rstrip("/"))
         if not fs.exists(dir_path):
@@ -269,15 +269,18 @@ class SparkSedonaJob(ABC):
         return self.result
 
     def get_param(
-        self, param_name: str, default_value: str = None, is_required: bool = True
-    ) -> str:
+        self,
+        param_name: str,
+        default_value: str | None = None,
+        is_required: bool = True,
+    ) -> str | None:
         """Return the param, or default_value when it is unset (see is_unset).
 
         Raises MissingParameterError when a required param and its default
         are both unset.
         """
         params = (self.result.params if self.result else None) or {}
-        value = params.get(param_name)
+        value: Any = params.get(param_name)
         if is_unset(value):
             value = default_value
         if is_unset(value):
@@ -287,13 +290,13 @@ class SparkSedonaJob(ABC):
 
         if isinstance(value, str):
             value = value.strip().replace("s3://", "s3a://")
-        return value
+        return cast("str | None", value)
 
     def get_bool_param(self, param_name: str, default_value: bool) -> bool:
         """Read a "true"/"false" param in any case; raise ValueError on
         anything else, so a typo like "ture" fails instead of reading as
         false."""
-        value = self.get_param(param_name, default_value, is_required=False)
+        value = self.get_param(param_name, str(default_value), is_required=False)
         text = str(value).lower()
         if text not in ("true", "false"):
             raise ValueError(
@@ -314,6 +317,8 @@ class SparkSedonaJob(ABC):
         test_area = self.get_param("test_area", default_value="", is_required=False)
         if isinstance(test_area, (list, tuple)):
             test_area = ",".join(str(v) for v in test_area)
+        if test_area is None:
+            test_area = ""
         validate_area(test_area)  # fail fast on a malformed area
         return test_area
 
@@ -322,7 +327,7 @@ class SparkSedonaJob(ABC):
         df,
         geometry_col: str = "geometry",
         is_wkb: bool = True,
-        test_area: str = None,
+        test_area: str | None = None,
     ):
         """Filter df to the job's test_area param; no-op when the param is unset.
 

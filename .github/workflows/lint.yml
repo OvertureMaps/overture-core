@@ -31,6 +31,30 @@ jobs:
           args: "check"
           version-file: "pyproject.toml"
 
+  types:
+    name: types (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # checkout
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [overture_core, overture_serverless, overture_spark]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Install package
+        run: uv sync --all-extras
+        working-directory: packages/${{ matrix.package }}
+      - name: ty check
+        # PACKAGE is passed as an env var, not interpolated into the script
+        # (zizmor template-injection audit).
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: uv run ty check --project "packages/$PACKAGE" --config-file ty.toml --python "packages/$PACKAGE/.venv"
+
   # Rollup status job - require this in branch protection
   rollup-lint-status:
     name: rollup-lint-status
@@ -38,6 +62,7 @@ jobs:
     permissions: {} # are-we-good only reads job results from `needs` context
     needs:
       - python
+      - types
     if: always()
     steps:
       - uses: lowlydba/are-we-good@6b10e5f2697555fbaf7f8f37ce38d4454c954a4c # v1.2.2

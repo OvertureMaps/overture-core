@@ -5,6 +5,7 @@ import datetime as dt
 import json
 import pickle
 import threading
+from typing import Any
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -65,6 +66,8 @@ def acme_resolver(provider: str, resource: str) -> Provenance:
 class RecordingMetadata:
     """Minimal `BundleMetadata` implementation that records calls."""
 
+    name: str = ""
+
     def __init__(self) -> None:
         self.calls: list[tuple] = []
         self.section: dict = {"inputs": []}
@@ -112,6 +115,7 @@ class StoreMetadata:
     """
 
     def __init__(self, bundle: Bundle, dag_id: str = "dag") -> None:
+        assert bundle.store is not None
         self.store = bundle.store
         self.bucket = bundle.bucket
         self.key = f"{bundle.base_prefix}/metadata.json"
@@ -192,7 +196,7 @@ class TestPaths:
 class TestSubclasses:
     def test_bucket_is_required(self):
         with pytest.raises(TypeError):
-            SourceRawBundle(provider="p", resource="r")  # type: ignore[call-arg]
+            SourceRawBundle(provider="p", resource="r")  # ty: ignore[missing-argument]
 
     def test_source_raw(self):
         b = SourceRawBundle(
@@ -517,7 +521,7 @@ class TestLifecycle:
         assert b.is_successful() is False
 
     def test_batch_lifecycle_uses_metadata_factory(self, store):
-        bundles = [
+        bundles: list[Bundle] = [
             ScratchBundle(purpose=p, bucket="bkt", run="r1", store=store) for p in "ab"
         ]
         made: dict[str, RecordingMetadata] = {}
@@ -570,7 +574,7 @@ class TestLifecycle:
         assert any("failed for 2/3 bundle(s)" in m for m in messages)
 
     def test_finalize_batch_failed_removes_markers(self, store):
-        bundles = [
+        bundles: list[Bundle] = [
             ScratchBundle(purpose=p, bucket="bkt", run="r1", store=store) for p in "ab"
         ]
         store.write("bkt", "scratch/purpose=a/run=r1/success")
@@ -597,7 +601,7 @@ class TestLifecycle:
         raw_gadgets = Bundle.from_base_uri(
             "s3://raw/datasets/provider=acme/resource=gadgets/version=2/run=r0"
         )
-        bundles = [
+        bundles: list[Bundle] = [
             SourceIngestBundle(
                 provider="acme",
                 resource=r,
@@ -1021,7 +1025,7 @@ class TestRetention:
     def test_is_deletable_rules(self, store):
         now = dt.datetime(2026, 6, 1, tzinfo=dt.timezone.utc)
         _seed_versions(store, now)
-        bs = [
+        bs: list[Bundle] = [
             SourceIngestBundle(
                 provider="p",
                 resource="r",
@@ -1414,7 +1418,9 @@ class TestBatchHelpers:
             todo,
         ]
         assert Bundle.needs_processing_batch(
-            [done, todo], {"version": 2}, store=store
+            [done, todo],
+            {"version": 2},  # ty: ignore[invalid-argument-type]
+            store=store,
         ) == [done, todo]
         assert Bundle.needs_processing_batch([], store=store) == []
 
@@ -1692,7 +1698,11 @@ class TestResolvePartitionsEdgeCases:
     def test_override_int_from_native_template(self, store):
         store.write("bkt", "root/version=2643/success")
         assert _resolve_partitions(
-            "bkt", "root", ["version"], {"version": 2643}, store=store
+            "bkt",
+            "root",
+            ["version"],
+            {"version": 2643},  # ty: ignore[invalid-argument-type]
+            store=store,
         ) == {"version": "2643"}
 
     def test_override_on_non_terminal_partition(self, store):
@@ -2210,7 +2220,7 @@ class TestClientReuse:
     def test_needs_processing_batch(self, counted_s3):
         s3, calls = counted_s3
         self._seed(s3)
-        bundles = [
+        bundles: list[Bundle] = [
             SourceIngestBundle(
                 provider="p", resource=res, bucket="bkt", version="9", run="z"
             )
@@ -2253,7 +2263,7 @@ class TestClientReuse:
 
     def test_batch_explicit_store_applies_to_every_bundle(self, store):
         own = InMemoryBundleStore()
-        bundles = [
+        bundles: list[Bundle] = [
             ScratchBundle(purpose="a", bucket="bkt", run="r1"),
             ScratchBundle(purpose="b", bucket="bkt", run="r1", store=own),
         ]
@@ -2261,7 +2271,10 @@ class TestClientReuse:
             "scratch/purpose=a/run=r1/success",
             "scratch/purpose=b/run=r1/success",
         ]
-        kwargs = {"metadata_factory": lambda b: RecordingMetadata(), "store": store}
+        kwargs: dict[str, Any] = {
+            "metadata_factory": lambda b: RecordingMetadata(),
+            "store": store,
+        }
         Bundle.finalize_batch(bundles, **kwargs)
         assert list(store.iter_keys("bkt", "")) == markers
         assert list(own.iter_keys("bkt", "")) == []
@@ -2414,7 +2427,7 @@ class TestStoreInjection:
 
         class Adapter(ThemeAssembleBundle):
             @classmethod
-            def discover_all(cls, bucket, namespace=""):
+            def discover_all(cls, bucket, namespace=""):  # ty: ignore[incompatible-method-override]
                 return [
                     Bundle.from_path(b.root_uri, partitions=b.partitions)
                     for b in super().discover_all(bucket=bucket, namespace=namespace)
@@ -2453,6 +2466,7 @@ class TestStoreInjection:
         b = ThemeAssembleBundle(
             theme="t", bucket="bkt", run="r1", store=InMemoryBundleStore()
         )
+        assert b.store is not None
         b.store.write("bkt", "theme_stage/theme=t/run=r1/success")
         twin = pickle.loads(pickle.dumps(b))
         assert twin.is_successful() is True

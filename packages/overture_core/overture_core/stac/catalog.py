@@ -177,7 +177,7 @@ def build_release_catalog(
         )
     catalog = OvertureRelease(
         release=release,
-        schema=schema_version,
+        schema=schema_version,  # ty: ignore[invalid-argument-type]
         output=output,
         debug=False,
     )

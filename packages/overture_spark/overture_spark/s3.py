@@ -34,7 +34,7 @@ import zipfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, TypeGuard, cast
 from urllib.parse import urlparse
 
 from overture_spark.hadoop_fs import delete_prefix
@@ -79,6 +79,11 @@ class S3Access:
             raise ValueError("session_token needs access_key and secret_key")
 
 
+def _has(value: str | None) -> TypeGuard[str]:
+    """Whether an optional string is set: neither ``None`` nor empty."""
+    return bool(value)
+
+
 def resolve_s3_access(spark: SparkSession, uri: str) -> S3Access:
     """The credentials S3A uses for ``uri``'s bucket. Driver only.
 
@@ -91,12 +96,12 @@ def resolve_s3_access(spark: SparkSession, uri: str) -> S3Access:
     url = urlparse(uri)
     if url.scheme not in ("s3", "s3a") or not url.netloc:
         return S3Access()
-    conf = spark._jsc.hadoopConfiguration()
+    conf = cast("Any", spark._jsc).hadoopConfiguration()
     bucket, default = f"fs.s3a.bucket.{url.netloc}.", "fs.s3a."
 
     def get(key: str, *prefixes: str) -> str | None:
         for prefix in prefixes or (bucket, default):
-            value = (conf.get(prefix + key) or "").strip()
+            value = cast("str", (conf.get(prefix + key) or "").strip())
             if value:
                 return value
         return None
@@ -108,9 +113,9 @@ def resolve_s3_access(spark: SparkSession, uri: str) -> S3Access:
         get("access.key", bucket) or get("secret.key", bucket)
     )
     role_arn = get("assumed.role.arn", bucket)
-    if not role_arn and not bucket_keys:
+    if not _has(role_arn) and not bucket_keys:
         role_arn = get("assumed.role.arn", default)
-    if role_arn:
+    if _has(role_arn):
         return S3Access(region=region, role_arn=role_arn)
     if has_keys:
         return S3Access(
@@ -133,7 +138,7 @@ def boto3_session(access: S3Access) -> boto3.Session:
     """
     import boto3
 
-    if access.role_arn:
+    if _has(access.role_arn):
         return boto3.Session(
             botocore_session=_assumed_role_session(access.role_arn),
             region_name=access.region,
@@ -151,7 +156,8 @@ def s3_client(access: S3Access, **client_kwargs) -> botocore.client.BaseClient:
 
     Sessions aren't thread-safe, so client creation is serialized."""
     with _CLIENT_LOCK:
-        return boto3_session(access).client("s3", **client_kwargs)
+        client = boto3_session(access).client("s3", **client_kwargs)
+        return cast("botocore.client.BaseClient", client)
 
 
 @functools.cache
@@ -164,7 +170,7 @@ def pyarrow_s3_filesystem(access: S3Access) -> pyarrow.fs.S3FileSystem:
     """
     from pyarrow import fs
 
-    if access.role_arn:
+    if _has(access.role_arn):
         return fs.S3FileSystem(
             role_arn=access.role_arn,
             session_name=_SESSION_NAME,
@@ -184,7 +190,7 @@ def _external_id(role_arn: str) -> str | None:
     log.debug(
         "Assuming %s %s an external ID from $%s",
         role_arn,
-        "with" if external_id else "without",
+        "with" if _has(external_id) else "without",
         _EXTERNAL_ID_ENV,
     )
     return external_id
@@ -202,7 +208,8 @@ def _assumed_role_session(role_arn: str) -> botocore.session.Session:
 
     session = botocore.session.Session()
     extra_args = {"RoleSessionName": _SESSION_NAME}
-    if external_id := _external_id(role_arn):
+    external_id = _external_id(role_arn)
+    if _has(external_id):
         extra_args["ExternalId"] = external_id
 
     def create_client(*args, **kwargs):
@@ -325,7 +332,7 @@ def unzip_to_s3(
         def _archive() -> zipfile.ZipFile:
             # One handle per thread, not per entry: opening re-reads the whole
             # central directory, which is quadratic over thousands of entries.
-            zf = getattr(local, "zf", None)
+            zf = cast("zipfile.ZipFile | None", getattr(local, "zf", None))
             if zf is None:
                 zf = local.zf = zipfile.ZipFile(tmp_path)
                 with handles_lock:

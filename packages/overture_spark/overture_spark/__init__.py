@@ -28,7 +28,7 @@ import os
 import sys
 from enum import IntEnum, auto
 from importlib.util import find_spec
-from typing import TYPE_CHECKING, Dict, List
+from typing import TYPE_CHECKING, Dict, List, cast
 
 if TYPE_CHECKING:
     from pyspark.sql import SparkSession
@@ -51,7 +51,7 @@ class PackageNotFoundError(Exception):
         self.package_name = package_name
 
 
-def get_package_version(package_name):
+def get_package_version(package_name: str) -> str:
     from importlib.metadata import PackageNotFoundError as _DistNotFound
     from importlib.metadata import version
 
@@ -68,7 +68,7 @@ class SparkPlatform(IntEnum):
     LOCAL = auto()
 
     @classmethod
-    def autodetect(cls):
+    def autodetect(cls) -> "SparkPlatform":
         if cls.isRunningInGlue():
             return SparkPlatform.GLUE
         elif cls.isRunningInDatabricks():
@@ -210,10 +210,10 @@ class SparkSedona:
 
 
 def getSparkSedonaSession(
-    spark_platform: SparkPlatform = None,
+    spark_platform: SparkPlatform | None = None,
     app_name: str = "SparkSedonaApp",
-    extra_spark_conf: Dict[str, str] = None,
-    extra_packages: List[str] = None,
+    extra_spark_conf: Dict[str, str] | None = None,
+    extra_packages: List[str] | None = None,
 ) -> "SparkSession":
     # Lazy: this is the one call site that actually needs pyspark/sedona
     # installed and starts a JVM, see the module docstring.
@@ -222,7 +222,7 @@ def getSparkSedonaSession(
 
     spark_platform = spark_platform or SparkPlatform.autodetect()
     extra_spark_conf = extra_spark_conf or {}
-    extra_packages = extra_packages or []
+    extra_packages = [] if extra_packages is None else extra_packages
     if (
         spark_platform == SparkPlatform.DATABRICKS
         and SparkPlatform.isRunningInDatabricksNotebook()
@@ -277,9 +277,9 @@ def getSparkSedonaSession(
     spark = SedonaContext.create(spark)
     is_glue = spark_platform == SparkPlatform.GLUE
     if is_glue:  # pragma: no cover - needs a real Glue job runtime
-        from awsglue.context import GlueContext
+        from awsglue.context import GlueContext  # ty: ignore[import-not-found]
 
-        spark = GlueContext(spark).spark_session
+        return cast("SparkSession", GlueContext(spark).spark_session)
     return spark
 
 
@@ -296,16 +296,15 @@ class HadoopAwsInstaller:
         # left _getInstalledVersion() unable to find the bundled jars, and
         # install() silently built an invalid "hadoop-aws:None" coordinate.
         pyspark_spec = find_spec("pyspark")
-        if pyspark_spec and pyspark_spec.submodule_search_locations:
-            self.jarPath = os.path.join(
-                pyspark_spec.submodule_search_locations[0], "jars"
-            )
+        locations = pyspark_spec.submodule_search_locations if pyspark_spec else None
+        if locations is not None and len(locations) > 0:
+            self.jarPath = os.path.join(locations[0], "jars")
         else:
             self.jarPath = None
 
     def install(self):
         hadoopVersion = self._getInstalledVersion()
-        if not hadoopVersion:
+        if not bool(hadoopVersion):
             raise RuntimeError(
                 "Could not determine the installed Hadoop version from "
                 "pyspark's bundled jars; is pyspark installed?"
@@ -313,7 +312,7 @@ class HadoopAwsInstaller:
         return [f"org.apache.hadoop:hadoop-aws:{hadoopVersion}"]
 
     def _getInstalledVersion(self):
-        if not self.jarPath:
+        if not bool(self.jarPath):
             return None
         for root, dirs, files in os.walk(self.jarPath):
             for file in files:

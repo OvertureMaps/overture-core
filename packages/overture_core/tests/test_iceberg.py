@@ -47,7 +47,7 @@ class TestCatalogSpec:
 
     def test_is_frozen(self):
         with pytest.raises(AttributeError):
-            ICEBERG_CATALOG_SPEC.alias = "other"
+            ICEBERG_CATALOG_SPEC.alias = "other"  # ty: ignore[invalid-assignment]
 
 
 class TestCatalogBinding:
@@ -79,7 +79,7 @@ class TestCatalogBinding:
     def test_is_frozen(self):
         binding = CatalogBinding(spec=ICEBERG_CATALOG_SPEC)
         with pytest.raises(AttributeError):
-            binding.bucket = "other"
+            binding.bucket = "other"  # ty: ignore[invalid-assignment]
 
 
 class TestCatalogSpecEquality:

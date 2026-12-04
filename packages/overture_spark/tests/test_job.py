@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import Mock
 
 import pytest
+from typing_extensions import override
 
 from overture_spark.job import (
     JobResult,
@@ -25,6 +26,7 @@ except ImportError:
 class TestInvalidJob(unittest.TestCase):
     def testInvalidJob(self):
         class JobTest(SparkSedonaJob):
+            @override
             def execute_job(self):
                 self.spark.sql("SELECT ST_NotExistingSedonaFunction(1, 1)").show()
 
@@ -42,6 +44,7 @@ class TestInvalidJob(unittest.TestCase):
 class TestRealSedonaJob(unittest.TestCase):
     def testJobWithoutParameters(self):
         class JobTest(SparkSedonaJob):
+            @override
             def execute_job(self):
                 self.spark.sql("SELECT ST_Point(1, 2)").show()
 
@@ -53,6 +56,7 @@ class TestRealSedonaJob(unittest.TestCase):
 
     def testJobWithParameters(self):
         class JobTest(SparkSedonaJob):
+            @override
             def execute_job(self):
                 long = self.get_param("long")
                 lat = self.get_param("lat")
@@ -94,16 +98,18 @@ class JobBaseMockSpark(SparkSedonaJob):
 class TestJobParameters(unittest.TestCase):
     def testMissingParameterWithoutDefault(self):
         class JobTest(JobBaseMockSpark):
+            @override
             def execute_job(self):
                 self.get_param("missing")
 
         result = JobTest().run()
         self.assertFalse(result.isSuccess)
-        self.assertIsInstance(result.exception, MissingParameterError)
+        assert isinstance(result.exception, MissingParameterError)
         self.assertEqual("missing", result.exception.param_name)
 
     def testMissingParameterWithDefault(self):
         class JobTest(JobBaseMockSpark):
+            @override
             def execute_job(self):
                 p = self.get_param("missing", default_value="123")
 
@@ -113,18 +119,20 @@ class TestJobParameters(unittest.TestCase):
 
     def testMissingParameterWithEmptyDefault(self):
         class JobTest(JobBaseMockSpark):
+            @override
             def execute_job(self):
                 self.get_param("missing", default_value=" ")
 
         result = JobTest().run()
         self.assertFalse(result.isSuccess)
-        self.assertIsInstance(result.exception, MissingParameterError)
+        assert isinstance(result.exception, MissingParameterError)
         self.assertEqual("missing", result.exception.param_name)
 
     def testOverrideDefaultValue(self):
         class JobTest(JobBaseMockSpark):
+            @override
             def execute_job(self):
-                self.get_param("provided", default_value=123)
+                self.get_param("provided", default_value=123)  # ty: ignore[invalid-argument-type]
 
         result = JobTest().run({"provided": 456})
         self.assertTrue(result.isSuccess, msg="\n".join(result.exception_traceback))
@@ -137,6 +145,7 @@ class _ParamJob(JobBaseMockSpark):
         super().__init__()
         self.result.params = params
 
+    @override
     def execute_job(self):
         pass
 
@@ -186,6 +195,7 @@ class TestGetTestAreaParam(unittest.TestCase):
 
     def testUnset(self):
         class JobTest(JobBaseMockSpark):
+            @override
             def execute_job(self):
                 self.log_data("test_area", self.get_test_area_param())
 
@@ -195,6 +205,7 @@ class TestGetTestAreaParam(unittest.TestCase):
 
     def testNoneSentinelString(self):
         class JobTest(JobBaseMockSpark):
+            @override
             def execute_job(self):
                 self.log_data("test_area", self.get_test_area_param())
 
@@ -204,6 +215,7 @@ class TestGetTestAreaParam(unittest.TestCase):
 
     def testLowercaseNoneSentinel(self):
         class JobTest(JobBaseMockSpark):
+            @override
             def execute_job(self):
                 self.log_data("test_area", self.get_test_area_param())
 
@@ -213,6 +225,7 @@ class TestGetTestAreaParam(unittest.TestCase):
 
     def testBboxString(self):
         class JobTest(JobBaseMockSpark):
+            @override
             def execute_job(self):
                 self.log_data("test_area", self.get_test_area_param())
 
@@ -225,6 +238,7 @@ class TestGetTestAreaParam(unittest.TestCase):
         templated bbox into a list of floats instead of leaving it a string."""
 
         class JobTest(JobBaseMockSpark):
+            @override
             def execute_job(self):
                 self.log_data("test_area", self.get_test_area_param())
 
@@ -234,6 +248,7 @@ class TestGetTestAreaParam(unittest.TestCase):
 
     def testNativeObjBboxTuple(self):
         class JobTest(JobBaseMockSpark):
+            @override
             def execute_job(self):
                 self.log_data("test_area", self.get_test_area_param())
 
@@ -243,6 +258,7 @@ class TestGetTestAreaParam(unittest.TestCase):
 
     def testInvalidFormatRaises(self):
         class JobTest(JobBaseMockSpark):
+            @override
             def execute_job(self):
                 self.get_test_area_param()
 
@@ -254,6 +270,7 @@ class TestGetTestAreaParam(unittest.TestCase):
 class TestLogData(unittest.TestCase):
     def testLogString(self):
         class JobTest(JobBaseMockSpark):
+            @override
             def execute_job(self):
                 self.log_data("k", "v")
 
@@ -263,6 +280,7 @@ class TestLogData(unittest.TestCase):
 
     def testLogInt(self):
         class JobTest(JobBaseMockSpark):
+            @override
             def execute_job(self):
                 self.log_data("k", 123)
 
@@ -272,6 +290,7 @@ class TestLogData(unittest.TestCase):
 
     def testLogDict(self):
         class JobTest(JobBaseMockSpark):
+            @override
             def execute_job(self):
                 self.log_data("k", {"abc": 123})
 
@@ -314,6 +333,7 @@ class TestLog(unittest.TestCase):
 
     def testLogStringMessage(self):
         class JobTest(JobBaseMockSpark):
+            @override
             def execute_job(self):
                 self.log("plain message")
 
@@ -323,6 +343,7 @@ class TestLog(unittest.TestCase):
 
     def testLogDictMessage(self):
         class JobTest(JobBaseMockSpark):
+            @override
             def execute_job(self):
                 self.log({"k": "v"})
 
@@ -334,6 +355,7 @@ class TestLog(unittest.TestCase):
 class TestRunInvalidParams(unittest.TestCase):
     def testInvalidJsonParamsMarksJobFailed(self):
         class JobTest(JobBaseMockSpark):
+            @override
             def execute_job(self):
                 pass
 
@@ -344,6 +366,7 @@ class TestRunInvalidParams(unittest.TestCase):
 
 class TestCheckPlanSize(unittest.TestCase):
     class _Job(JobBaseMockSpark):
+        @override
         def execute_job(self):
             pass
 
@@ -373,6 +396,7 @@ class TestCheckPlanSize(unittest.TestCase):
 
     def testFailRunMarksJobFailed(self):
         class JobTest(JobBaseMockSpark):
+            @override
             def execute_job(self):
                 self.check_plan_size(TestCheckPlanSize._df(200), 100, fail=True)
 
@@ -383,6 +407,7 @@ class TestCheckPlanSize(unittest.TestCase):
 
 class TestCheckOutputWritable(unittest.TestCase):
     class _ConcreteJob(JobBaseMockSpark):
+        @override
         def execute_job(self):
             pass
 
@@ -437,6 +462,7 @@ class TestInitSparkForPlatformInvalidConf(unittest.TestCase):
 
     def testInvalidExtraSparkConfRaisesBeforeBuildingSession(self):
         class JobTest(SparkSedonaJob):
+            @override
             def execute_job(self):
                 pass
 

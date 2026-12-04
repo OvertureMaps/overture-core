@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
 from airflow.providers.amazon.aws.operators.ecs import EcsRunTaskOperator
+from typing_extensions import override
 
 from overture_serverless.airflow_compat import TaskGroup, chain, mask_secret
 
@@ -84,7 +85,7 @@ class EcsTaskBuilderLike(Protocol):
 
     def run(
         self,
-        overrides: dict,
+        overrides: dict[str, Any],
         task_id: str = ...,
         awslogs_stream_prefix: str = ...,
         retries: int = ...,
@@ -96,7 +97,7 @@ class EcsTaskBuilderLike(Protocol):
         container_name: str,
         run_op: Any | None = ...,
         task_id: str = ...,
-    ) -> list: ...
+    ) -> list[Any]: ...
 
 
 def _build_fargate_combos() -> set[tuple[str, str]]:
@@ -156,8 +157,8 @@ def fargate_task_group(
     family: str,
     image_uri: str,
     task_role_arn: str,
-    network_config: dict,
-    ecs_task_builder_factory: "type[EcsTaskBuilderLike] | Any",
+    network_config: dict[str, Any],
+    ecs_task_builder_factory: "Callable[..., EcsTaskBuilderLike]",
     command: "Sequence[str] | None" = None,
     environment: "Mapping[str, str] | None" = None,
     size: Literal["xs", "s", "m", "l"] | None = None,
@@ -416,6 +417,7 @@ class _CodeArtifactPipIndexUrlEcsOperator(EcsRunTaskOperator):
         environment[:] = [e for e in environment if e.get("name") != "PIP_INDEX_URL"]
         environment.append({"name": "PIP_INDEX_URL", "value": pip_index_url})
 
+    @override
     def _start_task(self):
         # Only a fresh launch needs a token: when ``reattach`` finds a running
         # task, ``_start_task`` is skipped, so a CodeArtifact outage cannot
@@ -448,10 +450,10 @@ def serverless_python_task_group(
     class_name: str,
     python_packages: str,
     task_role_arn: str,
-    network_config: dict,
+    network_config: dict[str, Any],
     image_uri: str,
     codeartifact_owner: str,
-    ecs_task_builder_factory: "type[EcsTaskBuilderLike] | Any",
+    ecs_task_builder_factory: "Callable[..., EcsTaskBuilderLike]",
     parameters: str = "{}",
     size: Literal["xs", "s", "m", "l"] | None = None,
     cpu: str | None = None,
