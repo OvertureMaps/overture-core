@@ -490,9 +490,12 @@ class TestMockS3NoAuth(unittest.TestCase):
             "s3", region_name="us-east-1", endpoint_url=self.motoServerEndpoint
         )
         bucket = "mock-bucket"
-        s3_client.create_bucket(Bucket=bucket)
+        s3_client.create_bucket(Bucket=bucket, ACL="public-read")
         s3_client.put_object(
-            Bucket=bucket, Key="data/test.csv", Body="id,name\n1,Alice\n2,Bob"
+            Bucket=bucket,
+            Key="data/test.csv",
+            Body="id,name\n1,Alice\n2,Bob",
+            ACL="public-read",
         )
 
         s3_path = "s3://mock-bucket/data/test.csv"
