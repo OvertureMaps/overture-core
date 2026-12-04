@@ -22,7 +22,7 @@ class MissingHistoryTags(LookupError):
         latest: Up to the three newest ``ds-`` tags present, oldest first.
     """
 
-    def __init__(self, missing: list[str], latest: list[str]):
+    def __init__(self, missing: list[str], latest: list[str]) -> None:
         super().__init__(f"history table has no tag(s) {missing}")
         self.missing = missing
         self.latest = latest

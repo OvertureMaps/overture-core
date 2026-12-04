@@ -193,10 +193,10 @@ class TestRenderCatalogMatrix:
             == "org.apache.iceberg.rest.RESTCatalog"
         )
         assert cfg["spark.sql.catalog.s3tables_catalog.rest.signing-name"] == "s3tables"
-        assert cfg["spark.sql.catalog.s3tables_catalog.warehouse"].startswith(
+        assert str(cfg["spark.sql.catalog.s3tables_catalog.warehouse"]).startswith(
             "arn:aws:s3tables:"
         )
-        assert cfg["spark.sql.catalog.s3tables_catalog.warehouse"].endswith(
+        assert str(cfg["spark.sql.catalog.s3tables_catalog.warehouse"]).endswith(
             "bucket/overture-managed-iceberg-dev"
         )
         # Secondary catalog must NOT set defaultCatalog or it clobbers the
@@ -375,9 +375,14 @@ class TestGetCurrentSnapshotId:
         with mock.patch.object(iceberg, "load_iceberg_table", return_value=None):
             assert get_current_snapshot_id("iceberg_catalog.db.t") is None
 
-    def test_forwards_load_kwargs(self):
+    def test_forwards_load_arguments(self):
         with mock.patch.object(
             iceberg, "load_iceberg_table", return_value=None
         ) as load:
             get_current_snapshot_id("s3tables_catalog.db.t", bucket="b")
-        load.assert_called_once_with("s3tables_catalog.db.t", bucket="b")
+        load.assert_called_once_with(
+            "s3tables_catalog.db.t",
+            bucket="b",
+            catalog_bindings=(),
+            resolve_bucket_var=None,
+        )

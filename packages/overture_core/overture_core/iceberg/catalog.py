@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 from overture_core.cloud.aws.core import get_account_id as get_current_aws_account_id
 from overture_core.cloud.aws.core import get_region as get_aws_region
@@ -114,7 +114,7 @@ class CatalogBinding:
     aws_account_id: str | None = None
     aws_region: str | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.bucket and self.bucket_var:
             raise ValueError(
                 f"CatalogBinding for {self.spec.alias!r}: set bucket or bucket_var, "
@@ -137,7 +137,7 @@ def render_catalog(
     aws_region: str | None = None,
     bucket: str | None = None,
     warehouse_path: str | None = None,
-) -> dict:
+) -> dict[str, str | int]:
     """Render the Spark config for one catalog on one platform.
 
     Single source of platform-specific Iceberg wiring: REST vs GlueCatalog, the
@@ -214,6 +214,7 @@ def render_catalog(
         config[key("catalog-impl")] = _GLUE_CATALOG_IMPL
         config[key("glue.account-id")] = account_id
         if spec.kind is CatalogKind.GLUE_DATA_CATALOG:
+            assert warehouse_path is not None  # required above
             config[key("warehouse")] = warehouse_path
         else:  # S3_TABLES via Glue's S3 Tables federation
             # S3 Tables namespaces are only visible via Glue's federation,
@@ -304,7 +305,7 @@ def load_iceberg_table(
     )
     prefix = f"spark.sql.catalog.{catalog_alias}."
     catalog_options = {
-        key.removeprefix(prefix): value
+        key.removeprefix(prefix): str(value)
         for key, value in spark_config.items()
         if key.startswith(prefix)
         and key.removeprefix(prefix) not in _SPARK_ONLY_OPTIONS
@@ -318,7 +319,12 @@ def load_iceberg_table(
 
 
 def get_current_snapshot_id(
-    qualified_table: str, branch: str | None = None, **load_kwargs: Any
+    qualified_table: str,
+    branch: str | None = None,
+    *,
+    bucket: str | None = None,
+    catalog_bindings: Iterable[CatalogBinding] = (),
+    resolve_bucket_var: Callable[[str], str] | None = None,
 ) -> str | None:
     """Look up the current Iceberg snapshot ID for a supported catalog table.
 
@@ -326,13 +332,20 @@ def get_current_snapshot_id(
         qualified_table: A 3-part identifier, see ``load_iceberg_table``.
         branch: Branch (or tag) whose head snapshot to return instead of the
             table's current snapshot.
-        **load_kwargs: Passed to ``load_iceberg_table``.
+        bucket: See ``load_iceberg_table``.
+        catalog_bindings: See ``load_iceberg_table``.
+        resolve_bucket_var: See ``load_iceberg_table``.
 
     Returns:
         The snapshot ID as a string, or ``None`` if the table or *branch*
         doesn't exist yet or has no snapshots.
     """
-    table = load_iceberg_table(qualified_table, **load_kwargs)
+    table = load_iceberg_table(
+        qualified_table,
+        bucket=bucket,
+        catalog_bindings=catalog_bindings,
+        resolve_bucket_var=resolve_bucket_var,
+    )
     if table is None:
         return None
     snapshot = table.snapshot_by_name(branch) if branch else table.current_snapshot()

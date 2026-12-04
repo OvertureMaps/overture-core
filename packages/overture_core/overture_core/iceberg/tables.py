@@ -40,7 +40,7 @@ class TableSpec:
     table: str
     dev_prefix: DevPrefix
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.catalog not in get_args(CatalogAlias):
             raise ValueError(f"{self.name!r}: unknown catalog {self.catalog!r}")
         if self.dev_prefix not in get_args(DevPrefix):
