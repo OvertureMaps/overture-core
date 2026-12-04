@@ -1383,13 +1383,13 @@ dev = [
     { name = "maproulette" },
     { name = "moto", extra = ["s3"] },
     { name = "overture-stac" },
-    { name = "pyiceberg", extra = ["rest-sigv4"] },
+    { name = "pyiceberg", extra = ["pyarrow", "rest-sigv4"] },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "shapely" },
 ]
 iceberg = [
-    { name = "pyiceberg", extra = ["rest-sigv4"] },
+    { name = "pyiceberg", extra = ["pyarrow", "rest-sigv4"] },
 ]
 maproulette = [
     { name = "geojson" },
@@ -1425,7 +1425,7 @@ requires-dist = [
     { name = "overture-stac", marker = "extra == 'stac'" },
     { name = "packaging", specifier = ">=23.0" },
     { name = "pygithub", specifier = ">=2.3" },
-    { name = "pyiceberg", extras = ["rest-sigv4"], marker = "extra == 'iceberg'", specifier = ">=0.9.0" },
+    { name = "pyiceberg", extras = ["pyarrow", "rest-sigv4"], marker = "extra == 'iceberg'", specifier = ">=0.9.0" },
     { name = "pyspark", marker = "extra == 'sql-spark'", specifier = ">=3.5" },
     { name = "pystac", specifier = ">=1.8.4" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.1.1" },
@@ -1918,6 +1918,9 @@ wheels = [
 ]
 
 [package.optional-dependencies]
+pyarrow = [
+    { name = "pyarrow" },
+]
 rest-sigv4 = [
     { name = "boto3" },
 ]

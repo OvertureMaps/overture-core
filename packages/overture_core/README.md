@@ -23,7 +23,7 @@ Heavier dependencies are optional extras, so consumers on constrained runtimes (
 | `maproulette` | `apis.maproulette.MapRouletteClient` |
 | `compression` | `deflate64.enable_zipfile_deflate64` |
 | `test-area` | `test_area` with a WKT area (a bbox needs no extra) |
-| `iceberg` | `iceberg.load_iceberg_table`, `iceberg.get_current_snapshot_id` |
+| `iceberg` | `iceberg.load_iceberg_table`, `iceberg.get_current_snapshot_id` (includes `pyarrow`, which pyiceberg needs for S3 FileIO) |
 | `sql-spark`, `sql-trino` | The SQL-engine test lanes only |
 
 `cloud.aws.object.read_parquet_prefix` needs a `pyarrow` of your choosing on the path. Optional provider SDKs stay out of the base dependencies: add an extra and import the SDK lazily inside the helper.
