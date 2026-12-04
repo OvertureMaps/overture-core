@@ -137,13 +137,19 @@ markers = [
     "trino: requires a running Trino coordinator (overture-core[sql-trino]); run via the sql-engines CI workflow, not routine local pytest.",
 ]
 
-# ty is checked on the sprint module and its tests only, with the opt-in rules
-# that catch real mistakes.
+# ty is checked on the sprint, bundle diff, publication and Block Kit modules
+# and their tests only, with the opt-in rules that catch real mistakes.
 # Run: uvx ty check
 [tool.ty.src]
 include = [
     "overture_core/sprint.py",
     "tests/test_sprint.py",
+    "overture_core/apis/slack.py",
+    "tests/apis/test_slack.py",
+    "overture_core/bundle/diff.py",
+    "tests/bundle/test_diff.py",
+    "overture_core/bundle/publication.py",
+    "tests/bundle/test_publication.py",
 ]
 
 [tool.ty.rules]
