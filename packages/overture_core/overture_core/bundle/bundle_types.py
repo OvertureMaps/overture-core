@@ -200,14 +200,16 @@ class SourceRawBundle(_ProviderResourceBundle):
         *,
         store: BundleStore | None = None,
         index: ProviderResourceIndex | None = None,
-        required_markers: tuple[str, ...] = ("success",),
+        required_markers: tuple[str, ...] | None = None,
     ) -> Self | None:
         """Return the earliest successful run of the newest successful version, or ``None``.
 
         Matches ``provider`` and ``resource`` case-insensitively across variants
-        and sorts versions naturally. Pass *index* (from `SourceRawBundle.index`)
-        instead of *store* to share cached directory listings across lookups;
-        the result carries the index's store.
+        and sorts versions naturally. *required_markers* defaults to
+        ``("success",)``. Pass *index* (from `SourceRawBundle.index`) instead of
+        *store* and *required_markers* to share cached directory listings
+        across lookups; the result carries the index's store and the lookup
+        uses its markers.
         """
         effective_root = cls.ROOT_PATH if root_path is None else root_path
         if index is None:
@@ -216,10 +218,12 @@ class SourceRawBundle(_ProviderResourceBundle):
                 namespace,
                 effective_root,
                 store=store,
-                required_markers=required_markers,
+                required_markers=(
+                    ("success",) if required_markers is None else required_markers
+                ),
             )
-        elif store is not None:
-            raise ValueError("Pass store or index, not both")
+        elif store is not None or required_markers is not None:
+            raise ValueError("Pass store and required_markers, or index, not both")
         else:
             index.check_target(bucket, _compose_root(effective_root, namespace))
 

@@ -317,14 +317,28 @@ class TestLatestVersionEarliestRun:
                     "meta", "meta", BUCKET, index=index
                 )
 
+        shared = SourceRawBundle.index(BUCKET, store=store)
         with pytest.raises(ValueError, match="not both"):
             SourceRawBundle.latest_version_earliest_run(
-                "meta",
-                "meta",
-                BUCKET,
-                store=store,
-                index=SourceRawBundle.index(BUCKET, store=store),
+                "meta", "meta", BUCKET, index=shared, store=store
             )
+        with pytest.raises(ValueError, match="not both"):
+            SourceRawBundle.latest_version_earliest_run(
+                "meta", "meta", BUCKET, index=shared, required_markers=("ready",)
+            )
+
+    def test_namespace_with_empty_root_matches_index(
+        self, store: InMemoryBundleStore
+    ) -> None:
+        _put_run(store, "meta", "meta", "v1", "20261001T000000", root="ns")
+        bundle = SourceRawBundle.latest_version_earliest_run(
+            "meta", "meta", BUCKET, namespace="ns", root_path="", store=store
+        )
+        assert bundle is not None
+        assert bundle.base_uri == (
+            f"s3://{BUCKET}/ns/provider=meta/resource=meta/version=v1/run=20261001T000000"
+        )
+        assert bundle.is_successful()
 
     def test_default_store_not_attached_to_returned_bundle(
         self, counted_s3: tuple[Any, list[tuple[Any, ...]]]
