@@ -471,8 +471,9 @@ MAX_UPLOAD_TASKS = 100_000
 # MapRoulette gives itself 10 minutes to receive an upload's body, then applies it.
 _UPLOAD_TIMEOUT = (30, 15 * 60)
 _SIMPLIFY_TOLERANCE = 0.00005
+_MAX_JSON_DEPTH = 127
 _OSM_KEY_TYPES = {"n": "node", "w": "way", "r": "relation"}
-_SHORT_OSM_KEY = re.compile(r"^([nwr])(\d+)(@.*)?$", re.IGNORECASE)
+_SHORT_OSM_KEY = re.compile(r"([nwr])(\d+)(@.*)?", re.IGNORECASE)
 _OSM_TASK_KEY = re.compile(r"((?:node|way|relation)/[1-9][0-9]*)(?:@[^/]+)?")
 # MapRoulette reserves "maproulette", and sets "@id" from an OSM task's id, rejecting
 # any other value. Tags and context can carry either.
@@ -485,7 +486,7 @@ def task_key(identifier: str) -> str:
     ``flag_id`` uses the short form (``w123@<version timestamp>``), which v3 rejects.
     Identifiers that aren't short-form OSM keys are returned unchanged.
     """
-    match = _SHORT_OSM_KEY.match(identifier)
+    match = _SHORT_OSM_KEY.fullmatch(identifier)
     if match is None:
         return identifier
     kind, osm_id, suffix = match.groups()
@@ -502,11 +503,11 @@ def to_v3_tasks(
     shrunk to fit its rules. Any that still break them are skipped with a
     warning: those with no geometry, coordinates outside longitude -180 to 180
     or latitude -90 to 90, an invalid id, or properties that are too large,
-    contain U+0000, or contain numbers outside MapRoulette's range. The reserved
-    ``maproulette`` and ``@id`` properties are dropped. Geometry collections
-    are flattened and empty members removed. An empty ``identifier`` falls back
-    to ``osmIdentifier``. Features arrive sorted by severity, so keeping the
-    first task for each id keeps the most severe violation.
+    too deeply nested, contain U+0000, or contain numbers outside MapRoulette's
+    range. The reserved ``maproulette`` and ``@id`` properties are dropped.
+    Geometry collections are flattened and empty members removed. An empty
+    ``identifier`` falls back to ``osmIdentifier``. Features arrive sorted by
+    severity, so keeping the first task for each id keeps the most severe violation.
 
     Raises:
         ValueError: A feature has no string ``identifier`` or ``osmIdentifier``.
@@ -535,9 +536,27 @@ def to_v3_tasks(
             if name not in _RESERVED_PROPERTIES
         }
         osm_key = _OSM_TASK_KEY.fullmatch(key)
-        serialized = ndjson_line(
-            {**properties, "@id": osm_key.group(1)} if osm_key else properties
-        )
+        try:
+            serialized = ndjson_line(
+                {**properties, "@id": osm_key.group(1)} if osm_key else properties
+            )
+        except ValueError as exc:
+            if not str(exc).startswith(
+                "Out of range float values are not JSON compliant"
+            ):
+                raise
+            logger.warning(
+                "Skipping task %s: its properties contain a number outside "
+                "MapRoulette's range",
+                key,
+            )
+            continue
+        except RecursionError:
+            logger.warning("Skipping task %s: its JSON nesting exceeds the limit", key)
+            continue
+        if _json_too_deep(serialized, initial_depth=1):
+            logger.warning("Skipping task %s: its JSON nesting exceeds the limit", key)
+            continue
         # MapRoulette stores properties as Postgres jsonb, which can't hold U+0000.
         if "\\u0000" in serialized:
             logger.warning(
@@ -589,6 +608,9 @@ def to_v3_tasks(
                 max_line_bytes,
             )
             continue
+        if _json_too_deep(ndjson_line(fitted)):
+            logger.warning("Skipping task %s: its JSON nesting exceeds the limit", key)
+            continue
         seen.add(key.lower())
         tasks.append(fitted)
     return tasks
@@ -600,6 +622,30 @@ def _key_problem(key: str) -> str | None:
     if any(unicodedata.category(char) == "Cc" for char in key):
         return "must not contain control characters"
     return None
+
+
+def _json_too_deep(serialized: str, initial_depth: int = 0) -> bool:
+    # serde_json accepts at most 127 nested objects/arrays, including the Feature.
+    depth = initial_depth
+    in_string = False
+    escaped = False
+    for char in serialized:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            if depth > _MAX_JSON_DEPTH:
+                return True
+        elif char in "]}":
+            depth -= 1
+    return False
 
 
 def _properties_bytes(serialized: str) -> int:
@@ -814,19 +860,22 @@ class MapRouletteTaskUploader:
                 "allow_legacy_task_reset=True only after deciding that legacy v2 "
                 "task statuses and history may be reset."
             )
-        lines = [ndjson_line(task) + "\n" for task in tasks]
         action = f"Uploading tasks to challenge {challenge_id}"
-        if len(lines) > MAX_UPLOAD_TASKS:
-            raise ValueError(
-                f"{action}: {len(lines)} tasks is over MapRoulette's limit of "
-                f"{MAX_UPLOAD_TASKS}. Lower the task limit."
-            )
-        body = "".join(lines).encode("utf-8")
-        if len(body) > MAX_UPLOAD_BYTES:
-            raise ValueError(
-                f"{action}: {len(body)} bytes is over MapRoulette's limit of "
-                f"{MAX_UPLOAD_BYTES}. Lower the task limit."
-            )
+        body = bytearray()
+        for count, task in enumerate(tasks, start=1):
+            if count > MAX_UPLOAD_TASKS:
+                raise ValueError(
+                    f"{action}: {count} tasks is over MapRoulette's limit of "
+                    f"{MAX_UPLOAD_TASKS}. Lower the task limit."
+                )
+            line = (ndjson_line(task) + "\n").encode("utf-8")
+            size = len(body) + len(line)
+            if size > MAX_UPLOAD_BYTES:
+                raise ValueError(
+                    f"{action}: {size} bytes is over MapRoulette's limit of "
+                    f"{MAX_UPLOAD_BYTES}. Lower the task limit."
+                )
+            body.extend(line)
         response = self._session.put(
             f"{self.base_url}/api/v3/challenges/{challenge_id}/tasks",
             data=gzip.compress(body),

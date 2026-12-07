@@ -37,6 +37,7 @@ POINT: dict[str, object] = {"type": "Point", "coordinates": [1, 2]}
         ("R42@1", "relation/42@1"),
         ("way/123@1", "way/123@1"),
         ("not-osm", "not-osm"),
+        ("w123\n", "w123\n"),
     ],
 )
 def test_task_key_uses_long_form_osm_ids(identifier: str, expected: str) -> None:
@@ -257,6 +258,46 @@ def test_to_v3_tasks_skips_out_of_range_numbers(
     assert "its properties contain a number outside MapRoulette's range" in caplog.text
 
 
+@pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
+def test_to_v3_tasks_skips_nested_non_finite_numbers(
+    value: float, caplog: pytest.LogCaptureFixture
+) -> None:
+    tasks = to_v3_tasks([_feature("w1", context={"score": value}), _feature("w1")])
+
+    assert [task["properties"] for task in tasks] == [
+        {"identifier": "w1", "osmIdentifier": "w1"}
+    ]
+    assert "its properties contain a number outside MapRoulette's range" in caplog.text
+
+
+@pytest.mark.parametrize(("depth", "accepted"), [(125, True), (126, False)])
+def test_to_v3_tasks_checks_complete_json_depth(
+    depth: int, accepted: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    nested: object = 0
+    for _ in range(depth):
+        nested = [nested]
+
+    tasks = to_v3_tasks([_feature("w1", nested=nested, text='[{"escaped": "\\"["}')])
+
+    assert bool(tasks) is accepted
+    if not accepted:
+        assert "its JSON nesting exceeds" in caplog.text
+
+
+def test_to_v3_tasks_skips_properties_beyond_python_recursion_limit(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    nested: object = 0
+    for _ in range(1500):
+        nested = [nested]
+
+    tasks = to_v3_tasks([_feature("w1", nested=nested), _feature("w1")])
+
+    assert [task["id"] for task in tasks] == ["way/1"]
+    assert "its JSON nesting exceeds" in caplog.text
+
+
 def test_to_v3_tasks_drops_reserved_properties() -> None:
     feature = _feature("w1@1", name="x", maproulette={"a": 1}, **{"@id": "way/2"})
 
@@ -312,6 +353,16 @@ def test_to_v3_tasks_skips_invalid_ids(
 
     assert [task["id"] for task in tasks] == ["way/2@1"]
     assert "Skipping task" in caplog.text
+
+
+def test_to_v3_tasks_does_not_normalize_id_with_trailing_newline(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    tasks = to_v3_tasks([_feature("w123\n"), _feature("w123")])
+
+    assert [task["id"] for task in tasks] == ["way/123"]
+    assert tasks[0]["properties"] == {"identifier": "w123", "osmIdentifier": "w1"}
+    assert "control characters" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -464,4 +515,23 @@ def test_upload_tasks_refuses_uploads_over_limits(
 
     with pytest.raises(ValueError, match="challenge 9: .* over MapRoulette's limit"):
         _uploader(session).upload_tasks(9, tasks)
+    session.put.assert_not_called()
+
+
+@pytest.mark.parametrize("limit", ["MAX_UPLOAD_TASKS", "MAX_UPLOAD_BYTES"])
+def test_upload_tasks_stops_consuming_at_first_excess(
+    monkeypatch: pytest.MonkeyPatch, limit: str
+) -> None:
+    session = mock.Mock(spec=requests.Session)
+    task = to_v3_tasks([_feature("w1")])[0]
+    allowed = 1 if limit == "MAX_UPLOAD_TASKS" else len(ndjson_line(task).encode()) + 1
+    monkeypatch.setattr(maproulette, limit, allowed)
+
+    def tasks():
+        yield task
+        yield task
+        raise AssertionError("consumed tasks after the limit was exceeded")
+
+    with pytest.raises(ValueError, match="challenge 9: .* over MapRoulette's limit"):
+        _uploader(session).upload_tasks(9, tasks())
     session.put.assert_not_called()
