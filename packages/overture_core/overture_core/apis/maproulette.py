@@ -95,32 +95,6 @@ def _retrying_client(
     return client
 
 
-class _UploadRetry(Retry):
-    # Retry also replays 413 and 429 responses that carry a Retry-After header.
-    RETRY_AFTER_STATUS_CODES = frozenset({503})
-
-
-def _retrying_session(base_url: str) -> requests.Session:
-    """A session that retries an upload when MapRoulette returns 503.
-
-    MapRoulette applies an upload in one transaction and matches tasks by id, so
-    replaying the same tasks after a 503 whose commit did go through changes
-    nothing. A 504, 524 or read timeout can arrive while MapRoulette is still
-    applying the upload, so those aren't retried.
-    """
-    retry = _UploadRetry(
-        total=5,
-        read=0,
-        backoff_factor=10,
-        status_forcelist=(503,),
-        allowed_methods=frozenset({"PUT"}),
-        raise_on_status=False,
-    )
-    session = requests.Session()
-    _mount_retries(session, retry, f"{base_url}/")
-    return session
-
-
 def _mount_retries(session: requests.Session, retry: Retry, *prefixes: str) -> None:
     adapter = HTTPAdapter(max_retries=retry)
     for prefix in prefixes:
@@ -769,21 +743,29 @@ def _json_object(response: requests.Response, action: str) -> dict[str, object]:
 
 
 class MapRouletteTaskUploader:
-    """Replaces the tasks of MapRoulette challenges."""
+    """Replaces the tasks of MapRoulette challenges through API v3."""
 
     def __init__(
         self,
         base_url: str,
         access_token: str,
         session: requests.Session | None = None,
+        *,
+        allow_legacy_task_reset: bool = False,
     ) -> None:
         """
         Args:
             base_url: MapRoulette's URL, e.g. ``https://maproulette.org``.
             access_token: A personal access token with the ``challenges:write``
                 scope.
-            session: Defaults to a session that retries MapRoulette's transient
-                failures.
+            session: Defaults to a session without automatic retries. Replaying a
+                complete task replacement after an ambiguous response can overwrite
+                a newer task set.
+            allow_legacy_task_reset: Acknowledge that v3's long-form OSM task ids
+                won't match legacy v2 short-form ids. On the first upload, this can
+                close old tasks and create new open tasks without carrying over
+                mapper status or history. Defaults to ``False`` to prevent that
+                migration from happening accidentally.
 
         Raises:
             ValueError: ``access_token`` is empty.
@@ -792,7 +774,8 @@ class MapRouletteTaskUploader:
             raise ValueError("A MapRoulette personal access token is required.")
         self.base_url = base_url.rstrip("/")
         self._access_token = access_token
-        self._session = session or _retrying_session(self.base_url)
+        self._session = session or requests.Session()
+        self._allow_legacy_task_reset = allow_legacy_task_reset
 
     def upload_tasks(
         self, challenge_id: int, tasks: Iterable[Mapping[str, object]]
@@ -806,17 +789,31 @@ class MapRouletteTaskUploader:
         task. Statuses set by mappers, such as fixed, are kept. The upload is
         applied in one transaction: one invalid task rejects all of it.
 
-        New tasks get the challenge's default priority. MapRoulette doesn't
-        apply the challenge's priority rules or change an existing task's
-        priority.
+        The v3 long-form OSM ids don't match legacy v2 short-form ids. Until those
+        ids have been migrated, the first upload closes the old tasks and creates
+        new open tasks without carrying over their mapper status or history.
+        Construct this uploader with ``allow_legacy_task_reset=True`` only after
+        deciding that this one-time reset is acceptable.
+
+        New tasks get the challenge's default priority. MapRoulette doesn't apply
+        the challenge's priority rules or change an existing task's priority.
+        For challenges with priority rules, save the rules again in the
+        MapRoulette UI to recalculate priorities for newly created tasks.
 
         Returns:
             MapRoulette's upload summary.
 
         Raises:
-            ValueError: ``tasks`` is over MapRoulette's task count or size limit.
+            ValueError: ``tasks`` exceeds MapRoulette's limits, or the uploader
+                wasn't configured to allow a legacy task reset.
             requests.HTTPError: MapRoulette rejected the upload.
         """
+        if not self._allow_legacy_task_reset:
+            raise ValueError(
+                "Uploading replaces the complete task set. Set "
+                "allow_legacy_task_reset=True only after deciding that legacy v2 "
+                "task statuses and history may be reset."
+            )
         lines = [ndjson_line(task) + "\n" for task in tasks]
         action = f"Uploading tasks to challenge {challenge_id}"
         if len(lines) > MAX_UPLOAD_TASKS:

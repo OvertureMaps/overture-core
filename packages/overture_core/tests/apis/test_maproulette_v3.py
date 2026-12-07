@@ -367,18 +367,15 @@ def test_ndjson_line_rejects_unserializable_values() -> None:
         ndjson_line({"value": object()})
 
 
-def test_retrying_session_replays_uploads_only_on_503() -> None:
-    session = maproulette._retrying_session("https://maproulette.org")
-    upload = session.get_adapter("https://maproulette.org/api/v3/challenges/9/tasks")
-    assert isinstance(upload, HTTPAdapter)
+def test_default_upload_session_does_not_retry() -> None:
+    uploader = MapRouletteTaskUploader("https://maproulette.org", "mrt_token")
 
-    # urllib3 builds a new Retry for each retry, so check that one too.
-    for retry in (upload.max_retries, upload.max_retries.new()):
-        assert retry.is_retry("PUT", 503)
-        assert retry.is_retry("PUT", 503, has_retry_after=True)
-        for status in (413, 429, 502, 504, 524):
-            assert not retry.is_retry("PUT", status, has_retry_after=True)
-    assert upload.max_retries.read == 0
+    adapter = uploader._session.get_adapter(
+        "https://maproulette.org/api/v3/challenges/9/tasks"
+    )
+
+    assert isinstance(adapter, HTTPAdapter)
+    assert adapter.max_retries.total == 0
 
 
 def _response(status: int, body: object) -> requests.Response:
@@ -391,12 +388,27 @@ def _response(status: int, body: object) -> requests.Response:
 
 
 def _uploader(session: requests.Session) -> MapRouletteTaskUploader:
-    return MapRouletteTaskUploader("https://maproulette.org/", "mrt_token", session)
+    return MapRouletteTaskUploader(
+        "https://maproulette.org/",
+        "mrt_token",
+        session,
+        allow_legacy_task_reset=True,
+    )
 
 
 def test_uploader_requires_access_token() -> None:
     with pytest.raises(ValueError, match="access token"):
         MapRouletteTaskUploader("https://maproulette.org", "")
+
+
+def test_upload_tasks_requires_legacy_status_reset_acknowledgement() -> None:
+    session = mock.Mock(spec=requests.Session)
+    uploader = MapRouletteTaskUploader("https://maproulette.org", "mrt_token", session)
+
+    with pytest.raises(ValueError, match="allow_legacy_task_reset=True"):
+        uploader.upload_tasks(9, [])
+
+    session.put.assert_not_called()
 
 
 def test_upload_tasks_puts_gzipped_ndjson() -> None:
@@ -428,6 +440,16 @@ def test_upload_tasks_explains_rejection(status: int, hint: str) -> None:
 
     with pytest.raises(requests.HTTPError, match=f"(?s)HTTP {status}.*{hint}"):
         _uploader(session).upload_tasks(9, [])
+
+
+def test_upload_tasks_does_not_retry_ambiguous_503() -> None:
+    session = mock.Mock(spec=requests.Session)
+    session.put.return_value = _response(503, {"detail": "busy"})
+
+    with pytest.raises(requests.HTTPError, match="HTTP 503"):
+        _uploader(session).upload_tasks(9, [])
+
+    session.put.assert_called_once()
 
 
 @pytest.mark.parametrize(
