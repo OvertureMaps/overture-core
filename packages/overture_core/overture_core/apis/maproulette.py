@@ -37,7 +37,6 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from string import Template
 from typing import Any, TypeVar
-from urllib.parse import quote
 
 import geojson
 import maproulette
@@ -96,23 +95,14 @@ def _retrying_client(
 
 
 def _retrying_session(base_url: str) -> requests.Session:
-    """A session that retries MapRoulette's transient failures.
+    """A session that retries an upload when MapRoulette returns 503.
 
-    An upload is retried only on 503. MapRoulette applies an upload in one
-    transaction and matches tasks by id, so replaying the same tasks after a 503
-    whose commit did go through changes nothing. A 504, 524 or read timeout can
-    arrive while MapRoulette is still applying the upload, so those aren't
-    retried. urllib3 checks the method before the status, so each policy needs
-    its own adapter.
+    MapRoulette applies an upload in one transaction and matches tasks by id, so
+    replaying the same tasks after a 503 whose commit did go through changes
+    nothing. A 504, 524 or read timeout can arrive while MapRoulette is still
+    applying the upload, so those aren't retried.
     """
-    lookups = Retry(
-        total=5,
-        backoff_factor=10,
-        status_forcelist=(502, 503, 504, 524),
-        allowed_methods=frozenset({"GET"}),
-        raise_on_status=False,
-    )
-    uploads = Retry(
+    retry = Retry(
         total=5,
         read=0,
         backoff_factor=10,
@@ -121,8 +111,7 @@ def _retrying_session(base_url: str) -> requests.Session:
         raise_on_status=False,
     )
     session = requests.Session()
-    _mount_retries(session, lookups, f"{base_url}/")
-    _mount_retries(session, uploads, f"{base_url}/api/v3/")
+    _mount_retries(session, retry, f"{base_url}/")
     return session
 
 
@@ -492,7 +481,6 @@ MAX_PROPERTIES_BYTES = 64 * 1024
 
 # MapRoulette gives itself 10 minutes to receive an upload's body, then applies it.
 _UPLOAD_TIMEOUT = (30, 15 * 60)
-_LOOKUP_TIMEOUT = (30, 60)
 _SIMPLIFY_TOLERANCE = 0.00005
 _OSM_KEY_TYPES = {"n": "node", "w": "way", "r": "relation"}
 _SHORT_OSM_KEY = re.compile(r"^([nwr])(\d+)(@.*)?$", re.IGNORECASE)
@@ -643,15 +631,8 @@ def _json_object(response: requests.Response, action: str) -> dict[str, object]:
     return {str(key): value for key, value in body.items()}
 
 
-def _json_id(response: requests.Response, action: str) -> int:
-    value = _json_object(response, action).get("id")
-    if not isinstance(value, int):
-        raise ValueError(f"{action}: expected an integer id, got {value!r}")
-    return value
-
-
 class MapRouletteTaskUploader:
-    """Finds MapRoulette challenges by name and replaces their tasks."""
+    """Replaces the tasks of MapRoulette challenges."""
 
     def __init__(
         self,
@@ -675,33 +656,6 @@ class MapRouletteTaskUploader:
         self.base_url = base_url.rstrip("/")
         self._access_token = access_token
         self._session = session or _retrying_session(self.base_url)
-
-    def find_challenge_id(self, project_name: str, challenge_name: str) -> int:
-        """Look up a challenge's id by its project's name and its own name.
-
-        v3 has no lookup by name, so this uses the public v2 reads, without the token.
-
-        Raises:
-            requests.HTTPError: The project or challenge doesn't exist.
-            ValueError: MapRoulette's response has no integer ``id``.
-        """
-        hints = {
-            404: f"Create challenge {challenge_name!r} in MapRoulette project "
-            f"{project_name!r} in the MapRoulette UI."
-        }
-        response = self._session.get(
-            f"{self.base_url}/api/v2/projectByName/{quote(project_name, safe='')}",
-            timeout=_LOOKUP_TIMEOUT,
-        )
-        raise_for_status(response, f"Looking up project {project_name}", hints)
-        project_id = _json_id(response, "Project lookup")
-        response = self._session.get(
-            f"{self.base_url}/api/v2/project/{project_id}/challenge/"
-            f"{quote(challenge_name, safe='')}",
-            timeout=_LOOKUP_TIMEOUT,
-        )
-        raise_for_status(response, f"Looking up challenge {challenge_name}", hints)
-        return _json_id(response, "Challenge lookup")
 
     def upload_tasks(
         self, challenge_id: int, tasks: Iterable[Mapping[str, object]]
@@ -732,6 +686,11 @@ class MapRouletteTaskUploader:
         raise_for_status(
             response,
             f"Uploading tasks to challenge {challenge_id}",
-            {401: token_hint, 403: token_hint},
+            {
+                401: token_hint,
+                403: token_hint,
+                404: f"Check the challenge id: MapRoulette has no challenge "
+                f"{challenge_id}.",
+            },
         )
         return _json_object(response, "Upload")

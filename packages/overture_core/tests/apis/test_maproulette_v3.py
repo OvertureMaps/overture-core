@@ -194,13 +194,9 @@ def test_ndjson_line_rejects_unserializable_values() -> None:
 
 def test_retrying_session_replays_uploads_only_on_503() -> None:
     session = maproulette._retrying_session("https://maproulette.org")
-    lookup = session.get_adapter("https://maproulette.org/api/v2/projectByName/p")
     upload = session.get_adapter("https://maproulette.org/api/v3/challenges/9/tasks")
-    assert isinstance(lookup, HTTPAdapter)
     assert isinstance(upload, HTTPAdapter)
 
-    for status in (502, 503, 504, 524):
-        assert lookup.max_retries.is_retry("GET", status)
     assert upload.max_retries.is_retry("PUT", 503)
     for status in (502, 504, 524):
         assert not upload.max_retries.is_retry("PUT", status)
@@ -225,54 +221,6 @@ def test_uploader_requires_access_token() -> None:
         MapRouletteTaskUploader("https://maproulette.org", "")
 
 
-def test_find_challenge_id_looks_up_project_then_challenge() -> None:
-    session = mock.Mock(spec=requests.Session)
-    session.get.side_effect = [_response(200, {"id": 7}), _response(200, {"id": 9})]
-
-    challenge_id = _uploader(session).find_challenge_id(
-        "fix_duplicate_features", "Global - Fix Duplicate Features"
-    )
-
-    assert challenge_id == 9
-    assert [c.args[0] for c in session.get.call_args_list] == [
-        "https://maproulette.org/api/v2/projectByName/fix_duplicate_features",
-        "https://maproulette.org/api/v2/project/7/challenge/"
-        "Global%20-%20Fix%20Duplicate%20Features",
-    ]
-    # The token is only for the v3 upload.
-    assert all("headers" not in c.kwargs for c in session.get.call_args_list)
-
-
-def test_find_challenge_id_explains_missing_challenge() -> None:
-    session = mock.Mock(spec=requests.Session)
-    session.get.side_effect = [
-        _response(200, {"id": 7}),
-        _response(404, {"message": "not found"}),
-    ]
-
-    with pytest.raises(requests.HTTPError, match="(?s)HTTP 404 not found.*UI"):
-        _uploader(session).find_challenge_id("project", "Global - Challenge")
-
-
-@pytest.mark.parametrize(
-    ("project", "challenge", "lookup"),
-    [
-        ({"name": "project"}, {"id": 9}, "Project lookup"),
-        ({"id": "7"}, {"id": 9}, "Project lookup"),
-        ({"id": 7}, ["not", "an", "object"], "Challenge lookup"),
-        ({"id": 7}, {"id": "9"}, "Challenge lookup"),
-    ],
-)
-def test_find_challenge_id_rejects_unexpected_responses(
-    project: object, challenge: object, lookup: str
-) -> None:
-    session = mock.Mock(spec=requests.Session)
-    session.get.side_effect = [_response(200, project), _response(200, challenge)]
-
-    with pytest.raises(ValueError, match=lookup):
-        _uploader(session).find_challenge_id("project", "Global - Challenge")
-
-
 def test_upload_tasks_puts_gzipped_ndjson() -> None:
     session = mock.Mock(spec=requests.Session)
     session.put.return_value = _response(200, {"created": 1, "closed": 2})
@@ -292,9 +240,13 @@ def test_upload_tasks_puts_gzipped_ndjson() -> None:
     assert [json.loads(line)["id"] for line in lines] == ["way/1@1", "node/2@1"]
 
 
-def test_upload_tasks_explains_rejected_token() -> None:
+@pytest.mark.parametrize(
+    ("status", "hint"),
+    [(403, "challenges:write"), (404, "no challenge 9")],
+)
+def test_upload_tasks_explains_rejection(status: int, hint: str) -> None:
     session = mock.Mock(spec=requests.Session)
-    session.put.return_value = _response(403, {"detail": "missing scope"})
+    session.put.return_value = _response(status, {"detail": "rejected"})
 
-    with pytest.raises(requests.HTTPError, match="(?s)HTTP 403.*challenges:write"):
+    with pytest.raises(requests.HTTPError, match=f"(?s)HTTP {status}.*{hint}"):
         _uploader(session).upload_tasks(9, [])
