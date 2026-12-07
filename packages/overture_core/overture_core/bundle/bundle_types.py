@@ -180,16 +180,11 @@ class SourceRawBundle(_ProviderResourceBundle):
         store: BundleStore | None = None,
         required_markers: tuple[str, ...] = ("success",),
     ) -> ProviderResourceIndex:
-        """Build a reusable case-insensitive index of raw bundles in *bucket*.
-
-        Caches ``provider=`` and per-provider ``resource=`` directory listings
-        across lookups.  Safe to share across threads.
-        """
+        """Build a reusable case-insensitive index of raw bundles in *bucket*."""
         effective_root = cls.ROOT_PATH if root_path is None else root_path
-        scan_root = _compose_root(effective_root, namespace)
         return ProviderResourceIndex(
             bucket=bucket,
-            root_path=scan_root,
+            root_path=_compose_root(effective_root, namespace),
             store=store,
             required_markers=required_markers,
         )
@@ -207,18 +202,11 @@ class SourceRawBundle(_ProviderResourceBundle):
         index: ProviderResourceIndex | None = None,
         required_markers: tuple[str, ...] = ("success",),
     ) -> Self | None:
-        """Return the earliest successful run of the newest successful version.
+        """Return the earliest successful run of the newest successful version, or ``None``.
 
-        Matches ``provider=`` and ``resource=`` case-insensitively and merges
-        versions across case variants.  Versions sort naturally (numeric runs
-        sort numerically); within the newest version that has a valid run,
-        earliest dated runs come before undated runs (by name).  Returns
-        ``None`` when no version has a run with all *required_markers*.
-
-        Pass a shared *index* (from `SourceRawBundle.index`) to reuse
-        directory listings across batch lookups; *index* governs storage access
-        and *required_markers*.  An explicit *store* (here or on *index*) is
-        attached to the returned bundle.
+        Matches ``provider`` and ``resource`` case-insensitively across variants
+        and sorts versions naturally. Pass *index* (from `SourceRawBundle.index`)
+        to share cached directory listings across lookups.
         """
         effective_root = cls.ROOT_PATH if root_path is None else root_path
         scan_root = _compose_root(effective_root, namespace)
@@ -231,23 +219,20 @@ class SourceRawBundle(_ProviderResourceBundle):
             )
             attached_store = store
         else:
-            if index.bucket != bucket or index.root_path != scan_root:
-                raise ValueError(
-                    f"index targets s3://{index.bucket}/{index.root_path}, "
-                    f"expected s3://{bucket}/{scan_root}"
-                )
+            index._check_target(bucket, scan_root)
             active_index = index
-            attached_store = store if store is not None else index.explicit_store
+            attached_store = store if store is not None else index._explicit_store
 
         match = active_index.latest_version_earliest_run(provider, resource)
         if match is None:
             return None
+        resolved_provider, resolved_resource, version, run = match
         bundle = cls(
-            provider=match.provider,
-            resource=match.resource,
+            provider=resolved_provider,
+            resource=resolved_resource,
             bucket=bucket,
-            version=match.version,
-            run=match.run,
+            version=version,
+            run=run,
             namespace=namespace,
             root_path=effective_root,
         )

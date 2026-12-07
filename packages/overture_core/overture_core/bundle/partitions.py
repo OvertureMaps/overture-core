@@ -7,7 +7,6 @@ import logging
 import re
 import threading
 from collections.abc import Iterator
-from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
@@ -41,17 +40,12 @@ _DATE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII), "%Y-%m-%d"),
     (re.compile(r"\d{8}", re.ASCII), "%Y%m%d"),
 )
-# Rejects numeric version IDs that happen to parse as dates (e.g. OpenAddresses
-# job IDs).
+# Rejects low numeric IDs that happen to match YYYYMMDD.
 _MIN_PLAUSIBLE_YEAR = 2000
 
 
 def parse_partition_date(value: str) -> datetime.date | None:
-    """Date of a run or version partition value, or ``None`` if not a date.
-
-    Accepts run IDs (``20261102T110000``) and date versions (``2026-10-12``,
-    ``20260930``); year-only, year-week and job-ID versions return ``None``.
-    """
+    """Parse a partition value (``YYYYMMDDTHHMMSS``, ``YYYY-MM-DD``, or ``YYYYMMDD``) as a date, or ``None``."""
     for pattern, fmt in _DATE_PATTERNS:
         if pattern.fullmatch(value):
             try:
@@ -305,29 +299,8 @@ def _walk_partitions(
     yield from _walk(_dir_prefix(root_prefix), partition_keys, {})
 
 
-@dataclass(frozen=True)
-class VersionRun:
-    """Resolved partition values for a provider/resource version and run."""
-
-    provider: str
-    resource: str
-    version: str
-    run: str
-
-
 class ProviderResourceIndex:
-    """Case-insensitive index of ``provider=/resource=`` raw bundles in a bucket.
-
-    Some providers were collected under differently cased labels (e.g.
-    ``provider=geoBoundaries/resource=AGO_ADM2`` for config labels
-    ``geoboundaries``/``ago_adm2``).  This index caches ``provider=`` and
-    per-provider ``resource=`` directory listings so batch lookups across a
-    bucket reuse them, and merges ``version=`` directories across every case
-    variant before choosing the newest successful version and its earliest
-    successful run.
-
-    Safe to share across threads.
-    """
+    """Thread-safe, case-insensitive cache of ``provider=/resource=`` raw bundle listings."""
 
     def __init__(
         self,
@@ -344,17 +317,17 @@ class ProviderResourceIndex:
         self.store = _store_or_default(store)
         self.required_markers = required_markers
         self._lock = threading.Lock()
-        self._provider_locks: dict[str, threading.Lock] = {}
         self._providers: dict[str, list[str]] | None = None
         self._resources: dict[str, dict[str, list[str]]] = {}
 
-    @property
-    def explicit_store(self) -> BundleStore | None:
-        """The caller-supplied store, or ``None`` if a default store was opened."""
-        return self._explicit_store
+    def _check_target(self, bucket: str, root_path: str) -> None:
+        if self.bucket != bucket or self.root_path != root_path:
+            raise ValueError(
+                f"index targets s3://{self.bucket}/{self.root_path}, "
+                f"expected s3://{bucket}/{root_path}"
+            )
 
     def _subdirs(self, prefix: str, key: str) -> list[str]:
-        """Non-empty ``key=value`` directory names directly under *prefix*."""
         tag = f"{key}="
         return [
             name
@@ -380,56 +353,32 @@ class ProviderResourceIndex:
     def _resource_entries(
         self, provider: str, resource: str
     ) -> list[tuple[str, str, str]]:
-        """``(provider_val, resource_val, prefix)`` for every case variant."""
+        resource_key = resource.lower()
         with self._lock:
             if self._providers is None:
                 self._providers = self._by_label(
                     self._subdirs(self._base_prefix, "provider")
                 )
             provider_dirs = list(self._providers.get(provider.lower(), ()))
-
-        resource_key = resource.lower()
-        entries: list[tuple[str, str, str]] = []
-        for provider_dir in provider_dirs:
-            with self._lock:
-                provider_lock = self._provider_locks.setdefault(
-                    provider_dir, threading.Lock()
-                )
-            with provider_lock:
-                resources_by_label = self._resources.get(provider_dir)
-                if resources_by_label is None:
-                    resources_by_label = self._by_label(
+            for provider_dir in provider_dirs:
+                if provider_dir not in self._resources:
+                    self._resources[provider_dir] = self._by_label(
                         self._subdirs(f"{self._base_prefix}{provider_dir}/", "resource")
                     )
-                    self._resources[provider_dir] = resources_by_label
-            provider_val = provider_dir.split("=", 1)[1]
-            for resource_dir in resources_by_label.get(resource_key, ()):
-                resource_val = resource_dir.split("=", 1)[1]
-                entries.append(
-                    (
-                        provider_val,
-                        resource_val,
-                        f"{self._base_prefix}{provider_dir}/{resource_dir}/",
-                    )
+            return [
+                (
+                    provider_dir.split("=", 1)[1],
+                    resource_dir.split("=", 1)[1],
+                    f"{self._base_prefix}{provider_dir}/{resource_dir}/",
                 )
-        return entries
-
-    def resource_prefixes(self, provider: str, resource: str) -> list[str]:
-        """Prefixes of every case variant of ``provider/resource``."""
-        return [prefix for _, _, prefix in self._resource_entries(provider, resource)]
+                for provider_dir in provider_dirs
+                for resource_dir in self._resources[provider_dir].get(resource_key, ())
+            ]
 
     def latest_version_earliest_run(
         self, provider: str, resource: str
-    ) -> VersionRun | None:
-        """Newest successful version and its earliest successful run, or ``None``.
-
-        Versions from every case variant of ``provider/resource`` are merged
-        before sorting by `_natural_key`, so a re-collect of an older version
-        under one spelling cannot hide a newer version under another.  Within
-        each candidate version, runs are tried earliest dated run first, then
-        undated runs by name; versions with no run containing all
-        ``required_markers`` are skipped.
-        """
+    ) -> tuple[str, str, str, str] | None:
+        """Return ``(provider, resource, version, run)`` for the newest successful version and its earliest successful run, or ``None``."""
         version_entries: dict[str, list[tuple[str, str, str]]] = {}
         for provider_val, resource_val, prefix in self._resource_entries(
             provider, resource
@@ -464,10 +413,5 @@ class ProviderResourceIndex:
             )
             for run, provider_val, resource_val, run_prefix in runs:
                 if self._is_valid_leaf(run_prefix):
-                    return VersionRun(
-                        provider=provider_val,
-                        resource=resource_val,
-                        version=version,
-                        run=run,
-                    )
+                    return (provider_val, resource_val, version, run)
         return None

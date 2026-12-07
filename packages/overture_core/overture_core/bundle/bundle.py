@@ -118,7 +118,6 @@ from overture_core.bundle.metadata import (
 from overture_core.bundle.partitions import (
     PartitionResolutionError,
     ProviderResourceIndex,
-    VersionRun,
     parse_partition_date,
 )
 from overture_core.bundle.partitions import _natural_key as _natural_key
@@ -150,6 +149,5 @@ __all__ = [
     "TableDropper",
     "ThemeAssembleBundle",
     "ThemePromoteBundle",
-    "VersionRun",
     "parse_partition_date",
 ]
