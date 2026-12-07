@@ -1,4 +1,17 @@
-"""Framework-agnostic MapRoulette API client.
+"""Framework-agnostic MapRoulette API clients.
+
+MapRoulette turned off its v2 API keys and Remote GeoJSON challenges, so the
+`MapRouletteClient` project, challenge and rebuild calls below no longer work
+against maproulette.org. Use `MapRouletteTaskUploader`, which replaces a
+challenge's tasks through API v3, ``PUT /api/v3/challenges/{id}/tasks``,
+authenticated by a personal access token with the ``challenges:write`` scope.
+The body is the challenge's complete task set as NDJSON. MapRoulette creates
+tasks for new ids, updates changed ones (keeping their status), reopens closed
+tasks whose ids come back and closes open tasks whose ids are missing. The
+upload is atomic: one invalid task fails it and leaves the challenge as it was.
+`to_v3_tasks` turns `MapRouletteClient.build_feature_collection` features into
+tasks v3 accepts. v3 has no endpoints to create or edit projects and
+challenges; create them in the MapRoulette UI.
 
 ``MapRouletteClient`` owns the project/challenge lifecycle against the
 MapRoulette API for a single project: create-or-update, admin sync (via the
@@ -26,14 +39,18 @@ need them.
 
 from __future__ import annotations
 
+import gzip
 import json
 import math
 import re
+from collections.abc import Iterable, Mapping
 from string import Template
 from typing import Any
+from urllib.parse import quote
 
 import geojson
 import maproulette
+import requests
 from maproulette.api.errors import (
     HttpError,
     InvalidJsonError,
@@ -41,7 +58,9 @@ from maproulette.api.errors import (
     NotFoundError,
 )
 from requests.adapters import HTTPAdapter
-from shapely import wkb
+from shapely import make_valid, wkb
+from shapely.geometry import mapping, shape
+from shapely.geometry.base import BaseGeometry
 from urllib3.util.retry import Retry
 
 DEFAULT_TASK_LIMIT = 10000
@@ -417,3 +436,264 @@ class MapRouletteClient:
                 )
             )
         return features
+
+
+# ── API v3 ──────────────────────────────────────────────────────────────────
+
+MAX_LINE_BYTES = 2 * 1024 * 1024
+"""MapRoulette rejects an upload with a task line longer than this."""
+
+# MapRoulette gives itself 10 minutes to receive an upload's body, then applies it.
+_UPLOAD_TIMEOUT = (30, 15 * 60)
+_LOOKUP_TIMEOUT = (30, 60)
+_SIMPLIFY_TOLERANCE = 0.00005
+_OSM_KEY_TYPES = {"n": "node", "w": "way", "r": "relation"}
+_SHORT_OSM_KEY = re.compile(r"^([nwr])(\d+)(@.*)?$", re.IGNORECASE)
+
+
+def task_key(identifier: str) -> str:
+    """The long-form OSM key (``way/123@...``) API v3 requires for a task id.
+
+    ``flag_id`` uses the short form (``w123@<version timestamp>``), which v3 rejects.
+    Identifiers that aren't short-form OSM keys are returned unchanged.
+    """
+    match = _SHORT_OSM_KEY.match(identifier)
+    if match is None:
+        return identifier
+    kind, osm_id, suffix = match.groups()
+    return f"{_OSM_KEY_TYPES[kind.lower()]}/{osm_id}{suffix or ''}"
+
+
+def to_v3_tasks(
+    features: Iterable[Mapping[str, object]],
+    max_line_bytes: int = MAX_LINE_BYTES,
+) -> list[dict[str, object]]:
+    """Convert `MapRouletteClient.build_feature_collection` features into v3 tasks.
+
+    v3 rejects a whole upload over one bad feature, so this:
+    - keys each task by the long form of ``properties.identifier`` (the flag_id),
+      or of ``properties.osmIdentifier`` when the flag_id is null, as it is for
+      deletions without a version;
+    - drops the top-level ``priority`` member, which v3 doesn't allow
+      (``properties.priority`` still carries the severity);
+    - repairs geometry that PostGIS finds invalid, which includes geometry made
+      invalid by the coordinate rounding in ``build_feature_collection``;
+    - keeps the first task for each key (compared case-insensitively, as v3 does).
+      Features arrive sorted by severity, so that is the most severe violation;
+    - simplifies geometry too large for the line limit, growing the tolerance 4x
+      per attempt and falling back to the bounding box.
+
+    Raises:
+        ValueError: A feature has no string ``identifier`` or ``osmIdentifier``.
+    """
+    tasks = []
+    seen = set()
+    for feature in features:
+        properties = feature["properties"]
+        if not isinstance(properties, dict):
+            raise ValueError(f"feature properties must be an object: {properties!r}")
+        identifier = properties.get("identifier")
+        if not isinstance(identifier, str):
+            identifier = properties.get("osmIdentifier")
+        if not isinstance(identifier, str):
+            raise ValueError(f"feature has no identifier: {properties!r}")
+        key = task_key(identifier)
+        if key.lower() in seen:
+            continue
+        seen.add(key.lower())
+        geometry = shape(feature["geometry"])
+        if not geometry.is_valid:
+            geometry = make_valid(geometry)
+        task: dict[str, object] = {
+            "type": "Feature",
+            "id": key,
+            "geometry": mapping(geometry),
+            "properties": properties,
+        }
+        tasks.append(_fit_line(task, geometry, max_line_bytes))
+    return tasks
+
+
+def _fit_line(
+    task: dict[str, object], geometry: BaseGeometry, max_line_bytes: int
+) -> dict[str, object]:
+    tolerance = _SIMPLIFY_TOLERANCE
+    while len(ndjson_line(task).encode("utf-8")) > max_line_bytes:
+        if tolerance > 1:
+            task["geometry"] = mapping(geometry.envelope)
+            break
+        smaller = geometry.simplify(tolerance, preserve_topology=True)
+        if not smaller.is_valid:
+            smaller = make_valid(smaller)
+        task["geometry"] = mapping(smaller)
+        tolerance *= 4
+    return task
+
+
+def _json_default(value: object) -> object:
+    # pandas rows can carry numpy scalars, which json can't serialize.
+    item = getattr(value, "item", None)
+    if callable(item):
+        return item()
+    raise TypeError(f"{type(value).__name__} is not JSON serializable")
+
+
+def ndjson_line(task: Mapping[str, object]) -> str:
+    """Serialize one task as an NDJSON line, without the newline."""
+    return json.dumps(
+        task,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+        default=_json_default,
+    )
+
+
+def _retrying_session() -> requests.Session:
+    """A session that retries MapRoulette's transient failures.
+
+    An upload replaces the challenge's whole task set atomically, so replaying it
+    is safe. 503 is MapRoulette saying it's busy (urllib3 honours its Retry-After);
+    524 is Cloudflare timing out waiting for MapRoulette.
+    """
+    retry = Retry(
+        total=5,
+        read=0,
+        backoff_factor=10,
+        status_forcelist=(502, 503, 504, 524),
+        allowed_methods=frozenset({"GET", "PUT"}),
+        raise_on_status=False,
+    )
+    session = requests.Session()
+    session.mount("https://", HTTPAdapter(max_retries=retry))
+    return session
+
+
+def _raise_for_status(response: requests.Response, action: str, hint: str = "") -> None:
+    """Raise with MapRoulette's problem details (and per-line errors) on failure."""
+    if response.ok:
+        return
+    try:
+        problem = response.json()
+    except ValueError:
+        problem = None
+    if not isinstance(problem, dict):
+        problem = {"detail": response.text[:1000]}
+    message = f"{action} failed: HTTP {response.status_code}"
+    detail = problem.get("detail") or problem.get("message") or problem.get("title")
+    if detail:
+        message += f" {detail}"
+    errors = problem.get("errors")
+    for error in errors if isinstance(errors, list) else []:
+        if not isinstance(error, dict):
+            continue
+        where = " ".join(
+            str(error[field])
+            for field in ("line", "key", "pointer", "parameter")
+            if error.get(field) is not None
+        )
+        message += f"\n  {where}: {error.get('message')}"
+    if hint:
+        message += f"\n{hint}"
+    raise requests.HTTPError(message, response=response)
+
+
+def _json_object(response: requests.Response, action: str) -> dict[str, object]:
+    body = response.json()
+    if not isinstance(body, dict):
+        raise ValueError(f"{action}: expected a JSON object, got {body!r}")
+    return {str(key): value for key, value in body.items()}
+
+
+class MapRouletteTaskUploader:
+    """Finds MapRoulette challenges by name and replaces their tasks."""
+
+    def __init__(
+        self,
+        base_url: str,
+        access_token: str,
+        session: requests.Session | None = None,
+    ) -> None:
+        """
+        Args:
+            base_url: MapRoulette's URL, e.g. ``https://maproulette.org``.
+            access_token: A personal access token (``mrt_...``) with the
+                ``challenges:write`` scope, from a user with write access to the
+                challenges it uploads to.
+            session: Defaults to a session that retries MapRoulette's transient
+                failures.
+
+        Raises:
+            ValueError: ``access_token`` is empty.
+        """
+        if not access_token:
+            raise ValueError("A MapRoulette personal access token is required.")
+        self.base_url = base_url.rstrip("/")
+        self._access_token = access_token
+        self._session = session or _retrying_session()
+
+    def find_challenge_id(self, project_name: str, challenge_name: str) -> int:
+        """Look up a challenge's id by its project's name and its own name.
+
+        v3 has no lookup by name, so this uses MapRoulette's public v2 reads, which
+        need no API key. The token isn't sent to them.
+
+        Raises:
+            requests.HTTPError: The project or challenge doesn't exist.
+        """
+        hint = (
+            f"Create challenge {challenge_name!r} in MapRoulette project "
+            f"{project_name!r} in the MapRoulette UI."
+        )
+        response = self._session.get(
+            f"{self.base_url}/api/v2/projectByName/{quote(project_name, safe='')}",
+            timeout=_LOOKUP_TIMEOUT,
+        )
+        _raise_for_status(response, f"Looking up project {project_name}", hint)
+        project_id = _json_object(response, "Project lookup")["id"]
+        response = self._session.get(
+            f"{self.base_url}/api/v2/project/{project_id}/challenge/"
+            f"{quote(challenge_name, safe='')}",
+            timeout=_LOOKUP_TIMEOUT,
+        )
+        _raise_for_status(response, f"Looking up challenge {challenge_name}", hint)
+        challenge_id = _json_object(response, "Challenge lookup")["id"]
+        if not isinstance(challenge_id, int):
+            raise ValueError(
+                f"Challenge lookup: expected an integer id, got {challenge_id!r}"
+            )
+        return challenge_id
+
+    def upload_tasks(
+        self, challenge_id: int, tasks: Iterable[Mapping[str, object]]
+    ) -> dict[str, object]:
+        """Replace the challenge's tasks with ``tasks`` (see `to_v3_tasks`).
+
+        An empty ``tasks`` closes every open task.
+
+        Returns:
+            MapRoulette's upload summary: counts of ``created``, ``updated``,
+            ``unchanged``, ``reopened`` and ``closed`` tasks, and ``open_tasks``.
+
+        Raises:
+            requests.HTTPError: MapRoulette rejected the upload. The message lists
+                each rejected task's line, key and reason.
+        """
+        body = "".join(ndjson_line(task) + "\n" for task in tasks)
+        response = self._session.put(
+            f"{self.base_url}/api/v3/challenges/{challenge_id}/tasks",
+            data=gzip.compress(body.encode("utf-8")),
+            headers={
+                "Authorization": f"Bearer {self._access_token}",
+                "Content-Type": "application/x-ndjson",
+                "Content-Encoding": "gzip",
+            },
+            timeout=_UPLOAD_TIMEOUT,
+        )
+        _raise_for_status(
+            response,
+            f"Uploading tasks to challenge {challenge_id}",
+            "On 401 or 403, check the access token: it needs the challenges:write "
+            "scope and write access to the challenge.",
+        )
+        return _json_object(response, "Upload")

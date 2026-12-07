@@ -166,6 +166,8 @@ include = [
     "tests/bundle/test_diff.py",
     "overture_core/bundle/publication.py",
     "tests/bundle/test_publication.py",
+    "overture_core/apis/maproulette.py",
+    "tests/apis/test_maproulette_v3.py",
 ]
 
 [tool.ty.rules]
