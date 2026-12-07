@@ -55,9 +55,9 @@ def _bare_client(**overrides):
     client.keywords = overrides.get("keywords", ["osm_checks", client.simple_name])
     client.admins = overrides.get("admins", [])
     client.limit = overrides.get("limit", client_module.DEFAULT_TASK_LIMIT)
-    client._project_api = overrides.get("project_api", mock.MagicMock())
-    client._challenge_api = overrides.get("challenge_api", mock.MagicMock())
-    client._user_api = overrides.get("user_api", mock.MagicMock())
+    client._project_api = overrides.get("project_api") or mock.MagicMock()
+    client._challenge_api = overrides.get("challenge_api") or mock.MagicMock()
+    client._user_api = overrides.get("user_api") or mock.MagicMock()
     return client
 
 
@@ -84,7 +84,7 @@ class _FakeUserApi:
 def test_get_project_manager_ids_parses_managers_endpoint():
     user_api = _FakeUserApi(manager_ids={11, 22, 33}, users={})
 
-    ids = MapRouletteClient._get_project_manager_ids(user_api, project_id=58349)
+    ids = MapRouletteClient._get_project_manager_ids(user_api, project_id=58349)  # ty: ignore[invalid-argument-type]
 
     assert ids == {11, 22, 33}
 
@@ -92,7 +92,7 @@ def test_get_project_manager_ids_parses_managers_endpoint():
 def test_get_project_manager_ids_handles_no_managers():
     user_api = _FakeUserApi(manager_ids=set(), users={})
 
-    assert MapRouletteClient._get_project_manager_ids(user_api, 1) == set()
+    assert MapRouletteClient._get_project_manager_ids(user_api, 1) == set()  # ty: ignore[invalid-argument-type]
 
 
 def test_sync_project_admins_only_adds_missing():

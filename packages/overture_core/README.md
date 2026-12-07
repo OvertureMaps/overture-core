@@ -51,6 +51,7 @@ covers it; only add a new row/module when nothing existing fits.
 | `iceberg` | Iceberg support: catalog configuration for Spark and pyiceberg (`iceberg`), and the durable-table registry and namespace resolver (`iceberg.tables`, data in `tables.toml`; register durable tables only). |
 | [`cloud`](overture_core/cloud/README.md) | Cloud helpers: provider-agnostic code plus one subpackage per vendor. |
 | `pypi` | Provider-agnostic Python package index helpers, usable against any index. |
+| `http` | HTTP request and response helpers shared by the API clients, not tied to any one service. |
 | `apis` | Clients and request/payload helpers for third-party services, one module per vendor. Anything that's not a cloud platform but still an external service belongs here. || `urls` | Generic URL string utilities not tied to any specific service or cloud provider. |
 | `file_io` | Stdlib-only file readers and stream wrappers, including for data files shipped inside a Python package. No Spark or pandas, so usable in UDF setup on workers. |
 | `deflate64` | Letting the stdlib `zipfile` read archives it otherwise rejects, such as Windows-built vendor zips. Patches `zipfile` process-wide. |

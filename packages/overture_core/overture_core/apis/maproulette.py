@@ -1,4 +1,7 @@
-"""Framework-agnostic MapRoulette API client.
+"""Framework-agnostic MapRoulette API clients.
+
+``MapRouletteTaskUploader`` replaces a challenge's tasks through API v3, and
+``to_v3_tasks`` builds those tasks from ``build_feature_collection`` features.
 
 ``MapRouletteClient`` owns the project/challenge lifecycle against the
 MapRoulette API for a single project: create-or-update, admin sync (via the
@@ -26,25 +29,39 @@ need them.
 
 from __future__ import annotations
 
+import gzip
 import json
+import logging
 import math
 import re
+import unicodedata
+from collections.abc import Iterable, Mapping, Sequence
 from string import Template
-from typing import Any
+from typing import Any, TypeVar
 
 import geojson
 import maproulette
+import requests
 from maproulette.api.errors import (
     HttpError,
     InvalidJsonError,
     MapRouletteBaseException,
     NotFoundError,
 )
+from maproulette.api.maproulette_server import MapRouletteServer
 from requests.adapters import HTTPAdapter
-from shapely import wkb
+from shapely import make_valid, wkb
+from shapely.geometry import GeometryCollection, mapping, shape
+from shapely.geometry.base import BaseGeometry
 from urllib3.util.retry import Retry
 
+from overture_core.http import raise_for_status
+
 DEFAULT_TASK_LIMIT = 10000
+
+logger = logging.getLogger(__name__)
+
+_Api = TypeVar("_Api", bound=MapRouletteServer)
 
 
 def simplified(name: str) -> str:
@@ -55,8 +72,8 @@ def simplified(name: str) -> str:
 
 
 def _retrying_client(
-    api_cls: type[Any], configuration: "maproulette.Configuration"
-) -> Any:
+    api_cls: type[_Api], configuration: "maproulette.Configuration"
+) -> _Api:
     """Build a MapRoulette API client whose session retries transient gateway errors.
 
     The MapRoulette gateway intermittently returns 502 (bad gateway) and 524
@@ -74,10 +91,14 @@ def _retrying_client(
         allowed_methods=None,
         raise_on_status=False,
     )
-    adapter = HTTPAdapter(max_retries=retry)
-    client.session.mount("https://", adapter)
-    client.session.mount("http://", adapter)
+    _mount_retries(client.session, retry, "https://", "http://")
     return client
+
+
+def _mount_retries(session: requests.Session, retry: Retry, *prefixes: str) -> None:
+    adapter = HTTPAdapter(max_retries=retry)
+    for prefix in prefixes:
+        session.mount(prefix, adapter)
 
 
 class MapRouletteClient:
@@ -89,9 +110,9 @@ class MapRouletteClient:
         name: str,
         description: str,
         common_instructions: str,
-        violation_descriptions: dict[str, Any],
+        violation_descriptions: Mapping[str, Mapping[str, str]],
         checkin_comment: str,
-        locations: list[dict[str, Any]],
+        locations: Sequence[Mapping[str, str]],
         output_bucket: str,
         keywords: list[str] | None = None,
         admins: list[str] | None = None,
@@ -134,12 +155,12 @@ class MapRouletteClient:
         self.limit = limit
 
         self._configuration = configuration
-        self.__project_api: Any = None
-        self.__challenge_api: Any = None
-        self.__user_api: Any = None
+        self.__project_api: maproulette.Project | None = None
+        self.__challenge_api: maproulette.Challenge | None = None
+        self.__user_api: maproulette.User | None = None
 
     @property
-    def _project_api(self) -> Any:
+    def _project_api(self) -> maproulette.Project:
         if self.__project_api is None:
             self.__project_api = _retrying_client(
                 maproulette.Project, self._configuration
@@ -147,11 +168,11 @@ class MapRouletteClient:
         return self.__project_api
 
     @_project_api.setter
-    def _project_api(self, value: Any) -> None:
+    def _project_api(self, value: maproulette.Project) -> None:
         self.__project_api = value
 
     @property
-    def _challenge_api(self) -> Any:
+    def _challenge_api(self) -> maproulette.Challenge:
         if self.__challenge_api is None:
             self.__challenge_api = _retrying_client(
                 maproulette.Challenge, self._configuration
@@ -159,26 +180,26 @@ class MapRouletteClient:
         return self.__challenge_api
 
     @_challenge_api.setter
-    def _challenge_api(self, value: Any) -> None:
+    def _challenge_api(self, value: maproulette.Challenge) -> None:
         self.__challenge_api = value
 
     @property
-    def _user_api(self) -> Any:
+    def _user_api(self) -> maproulette.User:
         if self.__user_api is None:
             self.__user_api = _retrying_client(maproulette.User, self._configuration)
         return self.__user_api
 
     @_user_api.setter
-    def _user_api(self, value: Any) -> None:
+    def _user_api(self, value: maproulette.User) -> None:
         self.__user_api = value
 
-    def _remote_geojson_url(self, location: dict[str, Any]) -> str:
+    def _remote_geojson_url(self, location: Mapping[str, str]) -> str:
         return (
             f"https://{self.output_bucket}.s3.us-west-2.amazonaws.com/maproulette/"
             f"{self.simple_name}/{simplified(location['name'])}.json"
         )
 
-    def _challenge_name(self, location: dict[str, Any]) -> str:
+    def _challenge_name(self, location: Mapping[str, str]) -> str:
         return f"{location['name']} - {self.name}"
 
     # ── Project + admins ────────────────────────────────────────────────────
@@ -201,10 +222,17 @@ class MapRouletteClient:
                 project_id=project["data"]["id"],
                 data={"description": self.description},
             )
-        return int(project["data"]["id"])
+        project_id = project["data"]["id"]
+        if not isinstance(project_id, int):
+            raise ValueError(
+                f"Project {self.name}: expected an integer id, got {project_id!r}"
+            )
+        return project_id
 
     @staticmethod
-    def _get_project_manager_ids(user_api: Any, project_id: int) -> set[int]:
+    def _get_project_manager_ids(
+        user_api: maproulette.User, project_id: int
+    ) -> set[int]:
         """Return the MapRoulette user IDs already managing the project.
 
         The python client has no wrapper for this, so we hit the raw endpoint:
@@ -245,7 +273,7 @@ class MapRouletteClient:
 
     # ── Challenges ───────────────────────────────────────────────────────────
 
-    def _upsert_challenge(self, project_id: int, location: dict[str, Any]) -> None:
+    def _upsert_challenge(self, project_id: int, location: Mapping[str, str]) -> None:
         challenge_name = self._challenge_name(location)
         challenge_data = maproulette.ChallengeModel(
             name=challenge_name,
@@ -293,7 +321,9 @@ class MapRouletteClient:
             self._upsert_challenge(project_id, location)
         return project_id
 
-    def rebuild_challenge(self, location: dict[str, Any], purge: bool = True) -> None:
+    def rebuild_challenge(
+        self, location: Mapping[str, str], purge: bool = True
+    ) -> None:
         """Rebuild a single challenge's tasks from its ``remote_geojson``.
 
         Args:
@@ -419,3 +449,455 @@ class MapRouletteClient:
                 )
             )
         return features
+
+
+# ── API v3 ──────────────────────────────────────────────────────────────────
+
+MAX_LINE_BYTES = 2 * 1024 * 1024
+"""MapRoulette rejects an upload with a task line longer than this."""
+
+MAX_PROPERTIES_BYTES = 64 * 1024
+"""MapRoulette rejects an upload with a task whose serialized properties exceed this."""
+
+MAX_KEY_CHARS = 255
+"""MapRoulette rejects an upload with a task id longer than this many characters."""
+
+MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+"""MapRoulette rejects an upload whose uncompressed body is larger than this."""
+
+MAX_UPLOAD_TASKS = 100_000
+"""MapRoulette rejects an upload with more tasks than this."""
+
+# MapRoulette gives itself 10 minutes to receive an upload's body, then applies it.
+_UPLOAD_TIMEOUT = (30, 15 * 60)
+_SIMPLIFY_TOLERANCE = 0.00005
+_MAX_JSON_DEPTH = 127
+_OSM_KEY_TYPES = {"n": "node", "w": "way", "r": "relation"}
+_SHORT_OSM_KEY = re.compile(r"([nwr])(\d+)(@.*)?", re.IGNORECASE)
+_OSM_TASK_KEY = re.compile(r"((?:node|way|relation)/[1-9][0-9]*)(?:@[^/]+)?")
+# MapRoulette reserves "maproulette", and sets "@id" from an OSM task's id, rejecting
+# any other value. Tags and context can carry either.
+_RESERVED_PROPERTIES = frozenset({"maproulette", "@id"})
+
+
+def task_key(identifier: str) -> str:
+    """The long-form OSM key (``way/123@...``) API v3 requires for a task id.
+
+    ``flag_id`` uses the short form (``w123@<version timestamp>``), which v3 rejects.
+    Identifiers that aren't short-form OSM keys are returned unchanged.
+    """
+    match = _SHORT_OSM_KEY.fullmatch(identifier)
+    if match is None:
+        return identifier
+    kind, osm_id, suffix = match.groups()
+    return f"{_OSM_KEY_TYPES[kind.lower()]}/{osm_id}{suffix or ''}"
+
+
+def to_v3_tasks(
+    features: Iterable[Mapping[str, object]],
+    max_line_bytes: int = MAX_LINE_BYTES,
+) -> list[dict[str, object]]:
+    """Convert `MapRouletteClient.build_feature_collection` features into v3 tasks.
+
+    v3 rejects a whole upload over one bad task, so tasks are repaired or
+    shrunk to fit its rules. Any that still break them are skipped with a
+    warning: those with no geometry, coordinates outside longitude -180 to 180
+    or latitude -90 to 90, an invalid id, or properties that are too large,
+    too deeply nested, contain U+0000, or contain numbers outside MapRoulette's
+    range. The reserved ``maproulette`` and ``@id`` properties are dropped.
+    Geometry collections are flattened and empty members removed. An empty
+    ``identifier`` falls back to ``osmIdentifier``. Features arrive sorted by
+    severity, so keeping the first task for each id keeps the most severe violation.
+
+    Raises:
+        ValueError: A feature has no string ``identifier`` or ``osmIdentifier``.
+    """
+    tasks = []
+    seen = set()
+    for feature in features:
+        properties = feature["properties"]
+        if not isinstance(properties, dict):
+            raise ValueError(f"feature properties must be an object: {properties!r}")
+        identifier = properties.get("identifier")
+        if not isinstance(identifier, str) or not identifier:
+            identifier = properties.get("osmIdentifier")
+        if not isinstance(identifier, str):
+            raise ValueError(f"feature has no identifier: {properties!r}")
+        key = task_key(identifier)
+        key_problem = _key_problem(key)
+        if key_problem is not None:
+            logger.warning("Skipping task %r: its id %s", key, key_problem)
+            continue
+        if key.lower() in seen:
+            continue
+        properties = {
+            name: value
+            for name, value in properties.items()
+            if name not in _RESERVED_PROPERTIES
+        }
+        osm_key = _OSM_TASK_KEY.fullmatch(key)
+        try:
+            serialized = ndjson_line(
+                {**properties, "@id": osm_key.group(1)} if osm_key else properties
+            )
+        except ValueError as exc:
+            if not str(exc).startswith(
+                "Out of range float values are not JSON compliant"
+            ):
+                raise
+            logger.warning(
+                "Skipping task %s: its properties contain a number outside "
+                "MapRoulette's range",
+                key,
+            )
+            continue
+        except RecursionError:
+            logger.warning("Skipping task %s: its JSON nesting exceeds the limit", key)
+            continue
+        if _json_too_deep(serialized, initial_depth=1):
+            logger.warning("Skipping task %s: its JSON nesting exceeds the limit", key)
+            continue
+        # MapRoulette stores properties as Postgres jsonb, which can't hold U+0000.
+        if "\\u0000" in serialized:
+            logger.warning(
+                "Skipping task %s: its properties contain the character U+0000", key
+            )
+            continue
+        try:
+            properties_bytes = _properties_bytes(serialized)
+        except OverflowError:
+            logger.warning(
+                "Skipping task %s: its properties contain a number outside "
+                "MapRoulette's range",
+                key,
+            )
+            continue
+        if properties_bytes > MAX_PROPERTIES_BYTES:
+            logger.warning(
+                "Skipping task %s: its properties are %d bytes, over MapRoulette's "
+                "%d-byte limit",
+                key,
+                properties_bytes,
+                MAX_PROPERTIES_BYTES,
+            )
+            continue
+        geometry = feature.get("geometry")
+        geometry = None if geometry is None else _normalize_geometry(shape(geometry))
+        if geometry is None or geometry.is_empty:
+            logger.warning("Skipping task %s: it has no geometry", key)
+            continue
+        min_x, min_y, max_x, max_y = geometry.bounds
+        if not (-180 <= min_x and max_x <= 180 and -90 <= min_y and max_y <= 90):
+            logger.warning(
+                "Skipping task %s: its coordinates are outside longitude -180 to 180 "
+                "or latitude -90 to 90",
+                key,
+            )
+            continue
+        task: dict[str, object] = {
+            "type": "Feature",
+            "id": key,
+            "geometry": mapping(geometry),
+            "properties": properties,
+        }
+        fitted = _fit_line(task, geometry, max_line_bytes)
+        if fitted is None:
+            logger.warning(
+                "Skipping task %s: it is over %d bytes even with its bounding box",
+                key,
+                max_line_bytes,
+            )
+            continue
+        if _json_too_deep(ndjson_line(fitted)):
+            logger.warning("Skipping task %s: its JSON nesting exceeds the limit", key)
+            continue
+        seen.add(key.lower())
+        tasks.append(fitted)
+    return tasks
+
+
+def _key_problem(key: str) -> str | None:
+    if not 1 <= len(key) <= MAX_KEY_CHARS:
+        return f"must be 1 to {MAX_KEY_CHARS} characters"
+    if any(unicodedata.category(char) == "Cc" for char in key):
+        return "must not contain control characters"
+    return None
+
+
+def _json_too_deep(serialized: str, initial_depth: int = 0) -> bool:
+    # serde_json accepts at most 127 nested objects/arrays, including the Feature.
+    depth = initial_depth
+    in_string = False
+    escaped = False
+    for char in serialized:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            if depth > _MAX_JSON_DEPTH:
+                return True
+        elif char in "]}":
+            depth -= 1
+    return False
+
+
+def _properties_bytes(serialized: str) -> int:
+    # Parsing collapses any duplicate JSON object keys, as MapRoulette does.
+    properties = json.loads(serialized)
+    if not isinstance(properties, dict):
+        raise TypeError("Serialized properties must be an object")
+    serialized = ndjson_line(properties)
+    numeric_difference = 0
+
+    def count_number(number: str) -> int:
+        nonlocal numeric_difference
+        numeric_difference += _serde_json_number_bytes(number) - len(number)
+        return 0
+
+    json.loads(serialized, parse_int=count_number, parse_float=count_number)
+    return len(serialized.encode("utf-8")) + numeric_difference
+
+
+def _serde_json_number_bytes(number: str) -> int:
+    # MapRoulette uses serde_json's default parser, which converts a u64
+    # significand and decimal exponent to f64:
+    # https://github.com/serde-rs/json/blob/v1.0.154/src/de.rs#L462-L673
+    if "." not in number and "e" not in number.lower():
+        integer = int(number)
+        if -(2**63) <= integer <= 2**64 - 1:
+            return len(number)
+
+    negative = number.startswith("-")
+    mantissa, _, exponent_part = number.lstrip("-").lower().partition("e")
+    integer_part, _, decimal_part = mantissa.partition(".")
+    exponent = int(exponent_part or 0)
+    significand = 0
+    for index, digit in enumerate(integer_part):
+        candidate = significand * 10 + int(digit)
+        if candidate > 2**64 - 1:
+            exponent += len(integer_part) - index
+            break
+        significand = candidate
+    else:
+        for digit in decimal_part:
+            candidate = significand * 10 + int(digit)
+            if candidate > 2**64 - 1:
+                break
+            significand = candidate
+            exponent -= 1
+
+    value = float(significand)
+    while exponent < -308 and value:
+        value /= 1e308
+        exponent += 308
+    if exponent > 308:
+        raise OverflowError("JSON number is outside MapRoulette's range")
+    if exponent >= 0:
+        value *= float(f"1e{exponent}")
+    elif value:
+        value /= float(f"1e{-exponent}")
+    if not math.isfinite(value):
+        raise OverflowError("JSON number is outside MapRoulette's range")
+    if negative:
+        value = -value
+
+    formatted = repr(value)
+    if "e" not in formatted:
+        return len(formatted)
+    mantissa, exponent_part = formatted.split("e")
+    exponent = int(exponent_part)
+    # serde_json uses fixed notation for 1e-5 and doesn't zero-pad exponents.
+    if exponent == -5:
+        return 6 + len(mantissa.lstrip("-").replace(".", "")) + int(negative)
+    return len(mantissa) + 2 + len(str(abs(exponent)))
+
+
+def _normalize_geometry(geometry: BaseGeometry) -> BaseGeometry:
+    if not geometry.is_valid:
+        repaired = make_valid(geometry)
+        if not isinstance(repaired, BaseGeometry):
+            raise TypeError("Geometry repair did not return a geometry")
+        geometry = repaired
+    if isinstance(geometry, GeometryCollection):
+        parts: list[BaseGeometry] = []
+        for part in geometry.geoms:
+            part = _normalize_geometry(part)
+            if part.is_empty:
+                continue
+            if isinstance(part, GeometryCollection):
+                parts.extend(part.geoms)
+            else:
+                parts.append(part)
+        return GeometryCollection(parts)
+    return geometry
+
+
+def _line_bytes(task: Mapping[str, object]) -> int:
+    return len(ndjson_line(task).encode("utf-8"))
+
+
+def _fit_line(
+    task: dict[str, object], geometry: BaseGeometry, max_line_bytes: int
+) -> dict[str, object] | None:
+    tolerance = _SIMPLIFY_TOLERANCE
+    while _line_bytes(task) > max_line_bytes:
+        if tolerance > 1:
+            # Points along one meridian or parallel have a zero-width envelope,
+            # which is an invalid polygon.
+            envelope = _normalize_geometry(geometry.envelope)
+            task["geometry"] = mapping(envelope)
+            return task if _line_bytes(task) <= max_line_bytes else None
+        smaller = _normalize_geometry(
+            geometry.simplify(tolerance, preserve_topology=True)
+        )
+        task["geometry"] = mapping(smaller)
+        tolerance *= 4
+    return task
+
+
+def _json_default(value: object) -> object:
+    # pandas rows can carry numpy scalars, which json can't serialize.
+    item = getattr(value, "item", None)
+    if callable(item):
+        return item()
+    raise TypeError(f"{type(value).__name__} is not JSON serializable")
+
+
+def ndjson_line(task: Mapping[str, object]) -> str:
+    """Serialize one task as an NDJSON line, without the newline."""
+    return json.dumps(
+        task,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+        default=_json_default,
+    )
+
+
+def _json_object(response: requests.Response, action: str) -> dict[str, object]:
+    body = response.json()
+    if not isinstance(body, dict):
+        raise ValueError(f"{action}: expected a JSON object, got {body!r}")
+    return {str(key): value for key, value in body.items()}
+
+
+class MapRouletteTaskUploader:
+    """Replaces the tasks of MapRoulette challenges through API v3."""
+
+    def __init__(
+        self,
+        base_url: str,
+        access_token: str,
+        session: requests.Session | None = None,
+        *,
+        allow_legacy_task_reset: bool = False,
+    ) -> None:
+        """
+        Args:
+            base_url: MapRoulette's URL, e.g. ``https://maproulette.org``.
+            access_token: A personal access token with the ``challenges:write``
+                scope.
+            session: Defaults to a session without automatic retries. Replaying a
+                complete task replacement after an ambiguous response can overwrite
+                a newer task set.
+            allow_legacy_task_reset: Acknowledge that v3's long-form OSM task ids
+                won't match legacy v2 short-form ids. On the first upload, this can
+                close old tasks and create new open tasks without carrying over
+                mapper status or history. Defaults to ``False`` to prevent that
+                migration from happening accidentally.
+
+        Raises:
+            ValueError: ``access_token`` is empty.
+        """
+        if not access_token:
+            raise ValueError("A MapRoulette personal access token is required.")
+        self.base_url = base_url.rstrip("/")
+        self._access_token = access_token
+        self._session = session or requests.Session()
+        self._allow_legacy_task_reset = allow_legacy_task_reset
+
+    def upload_tasks(
+        self, challenge_id: int, tasks: Iterable[Mapping[str, object]]
+    ) -> dict[str, object]:
+        """Replace the challenge's tasks with ``tasks`` (see `to_v3_tasks`).
+
+        ``tasks`` is the challenge's complete task set, matched to its tasks by
+        id, ignoring case. MapRoulette creates tasks for new ids, rewrites
+        tasks whose definitions changed, reopens closed ones and closes open
+        tasks whose ids are absent, so an empty ``tasks`` closes every open
+        task. Statuses set by mappers, such as fixed, are kept. The upload is
+        applied in one transaction: one invalid task rejects all of it.
+
+        The v3 long-form OSM ids don't match legacy v2 short-form ids. Until those
+        ids have been migrated, the first upload closes the old tasks and creates
+        new open tasks without carrying over their mapper status or history.
+        Construct this uploader with ``allow_legacy_task_reset=True`` only after
+        deciding that this one-time reset is acceptable.
+
+        New tasks get the challenge's default priority. MapRoulette doesn't apply
+        the challenge's priority rules or change an existing task's priority.
+        For challenges with priority rules, save the rules again in the
+        MapRoulette UI to recalculate priorities for newly created tasks.
+
+        Returns:
+            MapRoulette's upload summary.
+
+        Raises:
+            ValueError: ``tasks`` exceeds MapRoulette's limits, or the uploader
+                wasn't configured to allow a legacy task reset.
+            requests.HTTPError: MapRoulette rejected the upload.
+        """
+        if not self._allow_legacy_task_reset:
+            raise ValueError(
+                "Uploading replaces the complete task set. Set "
+                "allow_legacy_task_reset=True only after deciding that legacy v2 "
+                "task statuses and history may be reset."
+            )
+        action = f"Uploading tasks to challenge {challenge_id}"
+        body = bytearray()
+        for count, task in enumerate(tasks, start=1):
+            if count > MAX_UPLOAD_TASKS:
+                raise ValueError(
+                    f"{action}: {count} tasks is over MapRoulette's limit of "
+                    f"{MAX_UPLOAD_TASKS}. Lower the task limit."
+                )
+            line = (ndjson_line(task) + "\n").encode("utf-8")
+            size = len(body) + len(line)
+            if size > MAX_UPLOAD_BYTES:
+                raise ValueError(
+                    f"{action}: {size} bytes is over MapRoulette's limit of "
+                    f"{MAX_UPLOAD_BYTES}. Lower the task limit."
+                )
+            body.extend(line)
+        response = self._session.put(
+            f"{self.base_url}/api/v3/challenges/{challenge_id}/tasks",
+            data=gzip.compress(body),
+            headers={
+                "Authorization": f"Bearer {self._access_token}",
+                "Content-Type": "application/x-ndjson",
+                "Content-Encoding": "gzip",
+            },
+            timeout=_UPLOAD_TIMEOUT,
+        )
+        token_hint = (
+            "Check the access token: it needs the challenges:write scope and write "
+            "access to the challenge."
+        )
+        raise_for_status(
+            response,
+            action,
+            {
+                401: token_hint,
+                403: token_hint,
+                404: f"Check the challenge id: MapRoulette has no challenge "
+                f"{challenge_id}.",
+            },
+        )
+        return _json_object(response, "Upload")
