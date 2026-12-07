@@ -148,10 +148,10 @@ markers = [
     "trino: requires a running Trino coordinator (overture-core[sql-trino]); run via the sql-engines CI workflow, not routine local pytest.",
 ]
 
-# ty is checked on the iceberg subpackage, the sprint, bundle diff, publication
-# and Block Kit modules, and their tests only, with the opt-in rules that catch
-# real mistakes. truthiness-test-of-none-union stays off: the `if not bucket`
-# checks in iceberg deliberately treat an empty string as unset.
+# ty is checked on the iceberg subpackage, the sprint, bundle diff, publication,
+# Block Kit and MapRoulette modules, and their tests only, with the opt-in rules
+# that catch real mistakes. truthiness-test-of-none-union stays off: the
+# `if not bucket` checks in iceberg deliberately treat an empty string as unset.
 # Run: uvx ty check
 [tool.ty.src]
 include = [
