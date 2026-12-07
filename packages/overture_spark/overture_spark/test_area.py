@@ -20,6 +20,8 @@ the topology that raises. An invalid area never reaches the SQL:
 ``overture_core.test_area`` rejects it with a ``ValueError``.
 """
 
+from typing import TYPE_CHECKING
+
 from overture_core.test_area import (
     Envelope,
     area_polygon_wkt,
@@ -29,6 +31,9 @@ from overture_core.test_area import (
     parse_bbox,
     validate_area,
 )
+
+if TYPE_CHECKING:
+    from pyspark.sql import DataFrame
 
 __all__ = [
     "Envelope",
@@ -97,9 +102,12 @@ def area_point_predicate_sql(
 
 
 def filter_df_to_area(
-    df, area: str, geometry_col: str = "geometry", is_wkb: bool = True
-):
-    """Keep rows whose geometry intersects the area; no-op when area is empty.
+    df: "DataFrame",
+    area: str | None,
+    geometry_col: str = "geometry",
+    is_wkb: bool = True,
+) -> "DataFrame":
+    """Keep rows whose geometry intersects the area; no-op when area is empty or None.
 
     Rows with NULL geometry are kept, and invalid geometries do not raise
     (see module docstring).
