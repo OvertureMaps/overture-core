@@ -55,6 +55,8 @@ from shapely.geometry import mapping, shape
 from shapely.geometry.base import BaseGeometry
 from urllib3.util.retry import Retry
 
+from overture_core.http import raise_for_status
+
 DEFAULT_TASK_LIMIT = 10000
 
 logger = logging.getLogger(__name__)
@@ -89,10 +91,45 @@ def _retrying_client(
         allowed_methods=None,
         raise_on_status=False,
     )
-    adapter = HTTPAdapter(max_retries=retry)
-    client.session.mount("https://", adapter)
-    client.session.mount("http://", adapter)
+    _mount_retries(client.session, retry, "https://", "http://")
     return client
+
+
+def _retrying_session(base_url: str) -> requests.Session:
+    """A session that retries MapRoulette's transient failures.
+
+    An upload is retried only on 503. MapRoulette applies an upload in one
+    transaction and matches tasks by id, so replaying the same tasks after a 503
+    whose commit did go through changes nothing. A 504, 524 or read timeout can
+    arrive while MapRoulette is still applying the upload, so those aren't
+    retried. urllib3 checks the method before the status, so each policy needs
+    its own adapter.
+    """
+    lookups = Retry(
+        total=5,
+        backoff_factor=10,
+        status_forcelist=(502, 503, 504, 524),
+        allowed_methods=frozenset({"GET"}),
+        raise_on_status=False,
+    )
+    uploads = Retry(
+        total=5,
+        read=0,
+        backoff_factor=10,
+        status_forcelist=(503,),
+        allowed_methods=frozenset({"PUT"}),
+        raise_on_status=False,
+    )
+    session = requests.Session()
+    _mount_retries(session, lookups, f"{base_url}/")
+    _mount_retries(session, uploads, f"{base_url}/api/v3/")
+    return session
+
+
+def _mount_retries(session: requests.Session, retry: Retry, *prefixes: str) -> None:
+    adapter = HTTPAdapter(max_retries=retry)
+    for prefix in prefixes:
+        session.mount(prefix, adapter)
 
 
 class MapRouletteClient:
@@ -459,6 +496,9 @@ _LOOKUP_TIMEOUT = (30, 60)
 _SIMPLIFY_TOLERANCE = 0.00005
 _OSM_KEY_TYPES = {"n": "node", "w": "way", "r": "relation"}
 _SHORT_OSM_KEY = re.compile(r"^([nwr])(\d+)(@.*)?$", re.IGNORECASE)
+# MapRoulette reserves "maproulette", and sets "@id" from an OSM task's id, rejecting
+# any other value. Tags and context can carry either.
+_RESERVED_PROPERTIES = frozenset({"maproulette", "@id"})
 
 
 def task_key(identifier: str) -> str:
@@ -481,9 +521,10 @@ def to_v3_tasks(
     """Convert `MapRouletteClient.build_feature_collection` features into v3 tasks.
 
     v3 rejects a whole upload over one bad task, so tasks are repaired or
-    shrunk to fit its rules, and any that still don't fit are skipped with a
-    warning. Features arrive sorted by severity, so keeping the first task for
-    each id keeps the most severe violation.
+    shrunk to fit its rules, and any that still don't fit or have no geometry
+    are skipped with a warning. The reserved ``maproulette`` and ``@id``
+    properties are dropped. Features arrive sorted by severity, so keeping the
+    first task for each id keeps the most severe violation.
 
     Raises:
         ValueError: A feature has no string ``identifier`` or ``osmIdentifier``.
@@ -502,6 +543,11 @@ def to_v3_tasks(
         key = task_key(identifier)
         if key.lower() in seen:
             continue
+        properties = {
+            name: value
+            for name, value in properties.items()
+            if name not in _RESERVED_PROPERTIES
+        }
         properties_bytes = _properties_bytes(properties, key)
         if properties_bytes > MAX_PROPERTIES_BYTES:
             logger.warning(
@@ -512,14 +558,18 @@ def to_v3_tasks(
                 MAX_PROPERTIES_BYTES,
             )
             continue
-        geometry = shape(feature["geometry"])
-        if not geometry.is_valid:
+        geometry = feature.get("geometry")
+        geometry = None if geometry is None else shape(geometry)
+        if geometry is not None and not geometry.is_valid:
             geometry = make_valid(geometry)
+        if geometry is None or geometry.is_empty:
+            logger.warning("Skipping task %s: it has no geometry", key)
+            continue
         task: dict[str, object] = {
             "type": "Feature",
             "id": key,
             "geometry": mapping(geometry),
-            "properties": dict(properties),
+            "properties": properties,
         }
         fitted = _fit_line(task, geometry, max_line_bytes)
         if fitted is None:
@@ -552,7 +602,12 @@ def _fit_line(
     tolerance = _SIMPLIFY_TOLERANCE
     while _line_bytes(task) > max_line_bytes:
         if tolerance > 1:
-            task["geometry"] = mapping(geometry.envelope)
+            # Points along one meridian or parallel have a zero-width envelope,
+            # which is an invalid polygon.
+            envelope = geometry.envelope
+            if not envelope.is_valid:
+                envelope = make_valid(envelope)
+            task["geometry"] = mapping(envelope)
             return task if _line_bytes(task) <= max_line_bytes else None
         smaller = geometry.simplify(tolerance, preserve_topology=True)
         if not smaller.is_valid:
@@ -579,75 +634,6 @@ def ndjson_line(task: Mapping[str, object]) -> str:
         allow_nan=False,
         default=_json_default,
     )
-
-
-def _retrying_session(base_url: str) -> requests.Session:
-    """A session that retries MapRoulette's transient failures.
-
-    An upload is retried only on 503, which MapRoulette returns before applying
-    anything; a 504, 524 or read timeout can arrive while it is still applying the
-    upload. urllib3 checks the method before the status, so each policy needs its
-    own adapter.
-    """
-    lookups = Retry(
-        total=5,
-        backoff_factor=10,
-        status_forcelist=(502, 503, 504, 524),
-        allowed_methods=frozenset({"GET"}),
-        raise_on_status=False,
-    )
-    uploads = Retry(
-        total=5,
-        read=0,
-        backoff_factor=10,
-        status_forcelist=(503,),
-        allowed_methods=frozenset({"PUT"}),
-        raise_on_status=False,
-    )
-    session = requests.Session()
-    session.mount(f"{base_url}/", HTTPAdapter(max_retries=lookups))
-    session.mount(f"{base_url}/api/v3/", HTTPAdapter(max_retries=uploads))
-    return session
-
-
-def _raise_for_status(
-    response: requests.Response,
-    action: str,
-    hints: Mapping[int, str] | None = None,
-) -> None:
-    """Raise with MapRoulette's problem details (and per-line errors) on failure.
-
-    ``hints`` maps a status code to advice added to the message.
-    """
-    if response.ok:
-        return
-    try:
-        problem = response.json()
-    except ValueError:
-        problem = None
-    if not isinstance(problem, dict):
-        problem = {"detail": response.text[:1000]}
-    message = f"{action} failed: HTTP {response.status_code}"
-    detail = problem.get("detail") or problem.get("message") or problem.get("title")
-    if detail:
-        message += f" {detail}"
-    request_id = problem.get("request_id")
-    if request_id:
-        message += f" (request id {request_id})"
-    errors = problem.get("errors")
-    for error in errors if isinstance(errors, list) else []:
-        if not isinstance(error, dict):
-            continue
-        where = " ".join(
-            str(error[field])
-            for field in ("line", "key", "pointer", "parameter")
-            if error.get(field) is not None
-        )
-        message += f"\n  {where}: {error.get('message')}"
-    hint = (hints or {}).get(response.status_code)
-    if hint:
-        message += f"\n{hint}"
-    raise requests.HTTPError(message, response=response)
 
 
 def _json_object(response: requests.Response, action: str) -> dict[str, object]:
@@ -707,14 +693,14 @@ class MapRouletteTaskUploader:
             f"{self.base_url}/api/v2/projectByName/{quote(project_name, safe='')}",
             timeout=_LOOKUP_TIMEOUT,
         )
-        _raise_for_status(response, f"Looking up project {project_name}", hints)
+        raise_for_status(response, f"Looking up project {project_name}", hints)
         project_id = _json_id(response, "Project lookup")
         response = self._session.get(
             f"{self.base_url}/api/v2/project/{project_id}/challenge/"
             f"{quote(challenge_name, safe='')}",
             timeout=_LOOKUP_TIMEOUT,
         )
-        _raise_for_status(response, f"Looking up challenge {challenge_name}", hints)
+        raise_for_status(response, f"Looking up challenge {challenge_name}", hints)
         return _json_id(response, "Challenge lookup")
 
     def upload_tasks(
@@ -743,7 +729,7 @@ class MapRouletteTaskUploader:
             "Check the access token: it needs the challenges:write scope and write "
             "access to the challenge."
         )
-        _raise_for_status(
+        raise_for_status(
             response,
             f"Uploading tasks to challenge {challenge_id}",
             {401: token_hint, 403: token_hint},

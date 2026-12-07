@@ -149,7 +149,7 @@ markers = [
 ]
 
 # ty is checked on the iceberg subpackage, the sprint, bundle diff, publication,
-# Block Kit and MapRoulette modules, and their tests only, with the opt-in rules
+# Block Kit, MapRoulette and HTTP modules, and their tests only, with the opt-in rules
 # that catch real mistakes. truthiness-test-of-none-union stays off: the
 # `if not bucket` checks in iceberg deliberately treat an empty string as unset.
 # Run: uvx ty check
@@ -168,6 +168,8 @@ include = [
     "tests/bundle/test_publication.py",
     "overture_core/apis/maproulette.py",
     "tests/apis/test_maproulette_v3.py",
+    "overture_core/http.py",
+    "tests/test_http.py",
 ]
 
 [tool.ty.rules]

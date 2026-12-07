@@ -94,13 +94,22 @@ def test_to_v3_tasks_simplifies_geometry_over_line_limit() -> None:
     assert shape(task["geometry"]).intersects(Point(0.9, 0))
 
 
-def test_to_v3_tasks_falls_back_to_bounding_box() -> None:
+@pytest.mark.parametrize(
+    "points",
+    [
+        MultiPoint([(math.cos(i / 10), math.sin(i / 10)) for i in range(63)]),
+        MultiPoint([(0, i / 10) for i in range(63)]),
+    ],
+    ids=["circle", "one-meridian"],
+)
+def test_to_v3_tasks_falls_back_to_bounding_box(points: MultiPoint) -> None:
     # Simplifying doesn't shrink points, so only the bounding box fits.
-    points = MultiPoint([(math.cos(i / 10), math.sin(i / 10)) for i in range(63)])
-
     (task,) = to_v3_tasks([_feature("w1@1", mapping(points))], max_line_bytes=500)
 
-    assert shape(task["geometry"]).equals(points.envelope)
+    fallback = shape(task["geometry"])
+    assert len(ndjson_line(task).encode("utf-8")) <= 500
+    assert fallback.is_valid
+    assert fallback.covers(points)
 
 
 def test_to_v3_tasks_skips_tasks_over_line_limit(
@@ -130,6 +139,38 @@ def test_to_v3_tasks_skips_oversized_properties(
     assert "Skipping task way/1@1: its properties are" in caplog.text
 
 
+def test_to_v3_tasks_drops_reserved_properties() -> None:
+    feature = _feature("w1@1", name="x", maproulette={"a": 1}, **{"@id": "way/2"})
+
+    (task,) = to_v3_tasks([feature])
+
+    assert task["properties"] == {
+        "identifier": "w1@1",
+        "osmIdentifier": "w1",
+        "name": "x",
+    }
+
+
+@pytest.mark.parametrize(
+    "geometry",
+    [
+        None,
+        {"type": "Point", "coordinates": []},
+        {"type": "GeometryCollection", "geometries": []},
+    ],
+)
+def test_to_v3_tasks_skips_features_without_geometry(
+    geometry: dict[str, object] | None, caplog: pytest.LogCaptureFixture
+) -> None:
+    features = [_feature("w1@1"), _feature("w1@1")]
+    features[0]["geometry"] = geometry
+
+    tasks = to_v3_tasks(features)
+
+    assert [shape(task["geometry"]) for task in tasks] == [shape(POINT)]
+    assert "Skipping task way/1@1: it has no geometry" in caplog.text
+
+
 class _Scalar:
     """Stands in for a numpy scalar, which pandas rows can carry."""
 
@@ -151,7 +192,7 @@ def test_ndjson_line_rejects_unserializable_values() -> None:
         ndjson_line({"value": object()})
 
 
-def test_retrying_session_replays_uploads_only_when_nothing_was_applied() -> None:
+def test_retrying_session_replays_uploads_only_on_503() -> None:
     session = maproulette._retrying_session("https://maproulette.org")
     lookup = session.get_adapter("https://maproulette.org/api/v2/projectByName/p")
     upload = session.get_adapter("https://maproulette.org/api/v3/challenges/9/tasks")
@@ -251,42 +292,9 @@ def test_upload_tasks_puts_gzipped_ndjson() -> None:
     assert [json.loads(line)["id"] for line in lines] == ["way/1@1", "node/2@1"]
 
 
-def test_upload_tasks_reports_rejected_lines() -> None:
-    session = mock.Mock(spec=requests.Session)
-    session.put.return_value = _response(
-        422,
-        {
-            "detail": "2 invalid features",
-            "request_id": "req-1",
-            "errors": [
-                {"line": 1, "key": "way/1@1", "message": "invalid geometry"},
-                {"pointer": "/id", "message": "must be a string"},
-                "unexpected",
-            ],
-        },
-    )
-
-    with pytest.raises(requests.HTTPError) as raised:
-        _uploader(session).upload_tasks(9, [])
-
-    message = str(raised.value)
-    assert "HTTP 422 2 invalid features (request id req-1)" in message
-    assert "1 way/1@1: invalid geometry" in message
-    assert "/id: must be a string" in message
-    assert "challenges:write" not in message
-
-
 def test_upload_tasks_explains_rejected_token() -> None:
     session = mock.Mock(spec=requests.Session)
     session.put.return_value = _response(403, {"detail": "missing scope"})
 
     with pytest.raises(requests.HTTPError, match="(?s)HTTP 403.*challenges:write"):
-        _uploader(session).upload_tasks(9, [])
-
-
-def test_upload_tasks_reports_non_json_errors() -> None:
-    session = mock.Mock(spec=requests.Session)
-    session.put.return_value = _response(524, b"<html>timeout</html>")
-
-    with pytest.raises(requests.HTTPError, match="HTTP 524 <html>timeout</html>"):
         _uploader(session).upload_tasks(9, [])
