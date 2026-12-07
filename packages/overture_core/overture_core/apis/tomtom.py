@@ -39,7 +39,7 @@ class McapiClient:
         self._base_url = base_url.rstrip("/")
         self._headers = {"Authorization": api_key}
 
-    def _get(self, path: str, **params: Any) -> list[dict[str, Any]]:
+    def _get(self, path: str, **params: str) -> list[dict[str, Any]]:
         response = requests.get(
             f"{self._base_url}{path}",
             headers=self._headers,

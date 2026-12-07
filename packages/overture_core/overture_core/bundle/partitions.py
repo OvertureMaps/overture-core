@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Any
 from urllib.parse import urlparse
 
@@ -75,7 +75,7 @@ def _resolve_partitions(
     bucket: str,
     root_path: str,
     partition_keys: list[str],
-    overrides: dict[str, Any] | None = None,
+    overrides: Mapping[str, object] | None = None,
     required_markers: tuple[str, ...] = ("success",),
     *,
     store: BundleStore | None = None,

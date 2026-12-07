@@ -60,9 +60,9 @@ jobs:
         run: |
           uv build --wheel "packages/$PACKAGE" --out-dir "dist-$PACKAGE"
           python3 -c '
-          import glob, os, sys, zipfile
+          import os, pathlib, zipfile
           pkg = os.environ["PACKAGE"]
-          wheels = glob.glob(f"dist-{pkg}/*.whl")
+          wheels = list(pathlib.Path(f"dist-{pkg}").glob("*.whl"))
           assert len(wheels) == 1, f"expected 1 wheel, found {wheels}"
           marker = f"{pkg}/py.typed"
           with zipfile.ZipFile(wheels[0]) as zf:

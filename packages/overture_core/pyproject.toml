@@ -150,20 +150,6 @@ markers = [
     "trino: requires a running Trino coordinator (overture-core[sql-trino]); run via the sql-engines CI workflow, not routine local pytest.",
 ]
 
-# Mirrors the repo-root ty.toml so `uvx ty check` from this directory matches CI.
-[tool.ty.rules]
-blanket-ignore-comment = "error"
-disjoint-cast = "error"
-missing-direct-dependency = "error"
-missing-type-argument = "error"
-possibly-missing-attribute = "error"
-possibly-missing-import = "error"
-possibly-unresolved-reference = "error"
-redundant-condition-strict = "error"
-unsound-assignment = "error"
-unsound-return = "error"
-unsound-yield = "error"
-
 [tool.coverage.run]
 source = ["overture_core"]
 

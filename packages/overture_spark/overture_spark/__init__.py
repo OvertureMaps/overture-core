@@ -28,7 +28,7 @@ import os
 import sys
 from enum import IntEnum, auto
 from importlib.util import find_spec
-from typing import TYPE_CHECKING, Dict, List, cast
+from typing import TYPE_CHECKING, Dict, List, Self, cast
 
 if TYPE_CHECKING:
     from pyspark.sql import SparkSession
@@ -79,7 +79,7 @@ class SparkPlatform(IntEnum):
             return SparkPlatform.LOCAL
 
     @classmethod
-    def from_str(cls, name: str) -> "SparkPlatform":
+    def from_str(cls, name: str) -> Self:
         # Normalize the input name to uppercase
         normalized_name = name.upper()
         if normalized_name in cls.__members__:
