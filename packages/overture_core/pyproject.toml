@@ -164,6 +164,8 @@ include = [
     "tests/apis/test_slack.py",
     "overture_core/bundle/diff.py",
     "tests/bundle/test_diff.py",
+    "overture_core/bundle/freshness.py",
+    "tests/bundle/test_freshness.py",
     "overture_core/bundle/publication.py",
     "tests/bundle/test_publication.py",
 ]

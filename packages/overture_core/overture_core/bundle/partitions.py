@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import datetime
 import logging
 import re
+import threading
 from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
@@ -32,6 +35,31 @@ def _dir_prefix(path: str) -> str:
 
 
 _DIGIT_RUNS = re.compile(r"(\d+)", re.ASCII)
+
+_DATE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\d{8}T\d{6}", re.ASCII), "%Y%m%dT%H%M%S"),
+    (re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII), "%Y-%m-%d"),
+    (re.compile(r"\d{8}", re.ASCII), "%Y%m%d"),
+)
+# Rejects numeric version IDs that happen to parse as dates (e.g. OpenAddresses
+# job IDs).
+_MIN_PLAUSIBLE_YEAR = 2000
+
+
+def parse_partition_date(value: str) -> datetime.date | None:
+    """Date of a run or version partition value, or ``None`` if not a date.
+
+    Accepts run IDs (``20261102T110000``) and date versions (``2026-10-12``,
+    ``20260930``); year-only, year-week and job-ID versions return ``None``.
+    """
+    for pattern, fmt in _DATE_PATTERNS:
+        if pattern.fullmatch(value):
+            try:
+                parsed = datetime.datetime.strptime(value, fmt).date()
+            except ValueError:
+                return None
+            return parsed if parsed.year >= _MIN_PLAUSIBLE_YEAR else None
+    return None
 
 
 # The leading int tags the part type, so int and str are never compared.
@@ -275,3 +303,171 @@ def _walk_partitions(
             acc.pop(key, None)
 
     yield from _walk(_dir_prefix(root_prefix), partition_keys, {})
+
+
+@dataclass(frozen=True)
+class VersionRun:
+    """Resolved partition values for a provider/resource version and run."""
+
+    provider: str
+    resource: str
+    version: str
+    run: str
+
+
+class ProviderResourceIndex:
+    """Case-insensitive index of ``provider=/resource=`` raw bundles in a bucket.
+
+    Some providers were collected under differently cased labels (e.g.
+    ``provider=geoBoundaries/resource=AGO_ADM2`` for config labels
+    ``geoboundaries``/``ago_adm2``).  This index caches ``provider=`` and
+    per-provider ``resource=`` directory listings so batch lookups across a
+    bucket reuse them, and merges ``version=`` directories across every case
+    variant before choosing the newest successful version and its earliest
+    successful run.
+
+    Safe to share across threads.
+    """
+
+    def __init__(
+        self,
+        bucket: str,
+        root_path: str,
+        *,
+        store: BundleStore | None = None,
+        required_markers: tuple[str, ...] = ("success",),
+    ) -> None:
+        self.bucket = bucket
+        self.root_path = root_path.strip("/")
+        self._base_prefix = _dir_prefix(self.root_path)
+        self._explicit_store = store
+        self.store = _store_or_default(store)
+        self.required_markers = required_markers
+        self._lock = threading.Lock()
+        self._provider_locks: dict[str, threading.Lock] = {}
+        self._providers: dict[str, list[str]] | None = None
+        self._resources: dict[str, dict[str, list[str]]] = {}
+
+    @property
+    def explicit_store(self) -> BundleStore | None:
+        """The caller-supplied store, or ``None`` if a default store was opened."""
+        return self._explicit_store
+
+    def _subdirs(self, prefix: str, key: str) -> list[str]:
+        """Non-empty ``key=value`` directory names directly under *prefix*."""
+        tag = f"{key}="
+        return [
+            name
+            for name in self.store.list_children(self.bucket, prefix)
+            if name.startswith(tag) and len(name) > len(tag)
+        ]
+
+    @staticmethod
+    def _by_label(names: list[str]) -> dict[str, list[str]]:
+        by_label: dict[str, list[str]] = {}
+        for name in names:
+            by_label.setdefault(name.split("=", 1)[1].lower(), []).append(name)
+        return by_label
+
+    def _is_valid_leaf(self, run_prefix: str) -> bool:
+        if not self.required_markers:
+            return self.store.prefix_exists(self.bucket, run_prefix)
+        return all(
+            self.store.exists(self.bucket, f"{run_prefix}{marker}")
+            for marker in self.required_markers
+        )
+
+    def _resource_entries(
+        self, provider: str, resource: str
+    ) -> list[tuple[str, str, str]]:
+        """``(provider_val, resource_val, prefix)`` for every case variant."""
+        with self._lock:
+            if self._providers is None:
+                self._providers = self._by_label(
+                    self._subdirs(self._base_prefix, "provider")
+                )
+            provider_dirs = list(self._providers.get(provider.lower(), ()))
+
+        resource_key = resource.lower()
+        entries: list[tuple[str, str, str]] = []
+        for provider_dir in provider_dirs:
+            with self._lock:
+                provider_lock = self._provider_locks.setdefault(
+                    provider_dir, threading.Lock()
+                )
+            with provider_lock:
+                resources_by_label = self._resources.get(provider_dir)
+                if resources_by_label is None:
+                    resources_by_label = self._by_label(
+                        self._subdirs(f"{self._base_prefix}{provider_dir}/", "resource")
+                    )
+                    self._resources[provider_dir] = resources_by_label
+            provider_val = provider_dir.split("=", 1)[1]
+            for resource_dir in resources_by_label.get(resource_key, ()):
+                resource_val = resource_dir.split("=", 1)[1]
+                entries.append(
+                    (
+                        provider_val,
+                        resource_val,
+                        f"{self._base_prefix}{provider_dir}/{resource_dir}/",
+                    )
+                )
+        return entries
+
+    def resource_prefixes(self, provider: str, resource: str) -> list[str]:
+        """Prefixes of every case variant of ``provider/resource``."""
+        return [prefix for _, _, prefix in self._resource_entries(provider, resource)]
+
+    def latest_version_earliest_run(
+        self, provider: str, resource: str
+    ) -> VersionRun | None:
+        """Newest successful version and its earliest successful run, or ``None``.
+
+        Versions from every case variant of ``provider/resource`` are merged
+        before sorting by `_natural_key`, so a re-collect of an older version
+        under one spelling cannot hide a newer version under another.  Within
+        each candidate version, runs are tried earliest dated run first, then
+        undated runs by name; versions with no run containing all
+        ``required_markers`` are skipped.
+        """
+        version_entries: dict[str, list[tuple[str, str, str]]] = {}
+        for provider_val, resource_val, prefix in self._resource_entries(
+            provider, resource
+        ):
+            for version_dir in self._subdirs(prefix, "version"):
+                version_val = version_dir.split("=", 1)[1]
+                version_entries.setdefault(version_val, []).append(
+                    (provider_val, resource_val, f"{prefix}{version_dir}/")
+                )
+
+        for version in sorted(version_entries, key=_natural_key, reverse=True):
+            runs = [
+                (
+                    run_dir.split("=", 1)[1],
+                    provider_val,
+                    resource_val,
+                    f"{version_prefix}{run_dir}/",
+                )
+                for provider_val, resource_val, version_prefix in version_entries[
+                    version
+                ]
+                for run_dir in self._subdirs(version_prefix, "run")
+            ]
+            # Earliest first: dated runs by date, then undated ones by name.
+            runs.sort(
+                key=lambda item: (
+                    parse_partition_date(item[0]) or datetime.date.max,
+                    item[0],
+                    item[1],
+                    item[2],
+                )
+            )
+            for run, provider_val, resource_val, run_prefix in runs:
+                if self._is_valid_leaf(run_prefix):
+                    return VersionRun(
+                        provider=provider_val,
+                        resource=resource_val,
+                        version=version,
+                        run=run,
+                    )
+        return None

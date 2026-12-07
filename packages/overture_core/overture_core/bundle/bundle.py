@@ -90,6 +90,7 @@ This module re-exports the model from:
 - `overture_core.bundle.cleanup` -- cleanup reports and `TableDropper`.
 - `overture_core.bundle.status` -- `BundleStatus` and `BundleStatusReport`.
 - `overture_core.bundle.store` -- `BundleStore` and its implementations.
+- `overture_core.bundle.freshness` -- source freshness checks and summaries.
 """
 
 from overture_core.bundle.base import Bundle
@@ -114,7 +115,12 @@ from overture_core.bundle.metadata import (
     Provenance,
     ProvenanceResolver,
 )
-from overture_core.bundle.partitions import PartitionResolutionError
+from overture_core.bundle.partitions import (
+    PartitionResolutionError,
+    ProviderResourceIndex,
+    VersionRun,
+    parse_partition_date,
+)
 from overture_core.bundle.partitions import _natural_key as _natural_key
 from overture_core.bundle.partitions import _resolve_partitions as _resolve_partitions
 from overture_core.bundle.status import BundleStatus, BundleStatusReport
@@ -135,6 +141,7 @@ __all__ = [
     "PartitionResolutionError",
     "Provenance",
     "ProvenanceResolver",
+    "ProviderResourceIndex",
     "ReleaseCandidateBundle",
     "S3BundleStore",
     "ScratchBundle",
@@ -143,4 +150,6 @@ __all__ = [
     "TableDropper",
     "ThemeAssembleBundle",
     "ThemePromoteBundle",
+    "VersionRun",
+    "parse_partition_date",
 ]
