@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -21,7 +22,7 @@ from overture_core.stac.catalog import (
 )
 
 
-def _bytes_body(payload: dict | list) -> io.BytesIO:
+def _bytes_body(payload: Mapping[str, object] | Sequence[object]) -> io.BytesIO:
     return io.BytesIO(json.dumps(payload).encode("utf-8"))
 
 
@@ -55,7 +56,7 @@ class TestIsMissingOptionalStacPackage:
 
 
 class TestReadSchemaVersion:
-    def _stub_s3(self, body: dict) -> MagicMock:
+    def _stub_s3(self, body: Mapping[str, object]) -> MagicMock:
         s3 = MagicMock()
         s3.get_object.return_value = {"Body": _bytes_body(body)}
         return s3
@@ -129,7 +130,7 @@ class TestReadSchemaFromReleasedRc:
         *,
         runs: list[str],
         released_runs: set[str],
-        metadata_body: dict | None = None,
+        metadata_body: dict[str, object] | None = None,
     ) -> MagicMock:
         import botocore.exceptions
 
@@ -160,7 +161,7 @@ class TestReadSchemaFromReleasedRc:
 
         return s3
 
-    def _payload(self, schema: str) -> dict:
+    def _payload(self, schema: str) -> dict[str, object]:
         return {
             "cdp_release_candidate_dag": {
                 "inputs": [
@@ -297,7 +298,7 @@ class TestReadExistingStacSchemas:
     def _make_s3(
         self,
         common_prefixes: list[str],
-        catalog_by_release: dict[str, dict | Exception],
+        catalog_by_release: dict[str, dict[str, object] | Exception],
     ) -> MagicMock:
         s3 = MagicMock()
         paginator = MagicMock()

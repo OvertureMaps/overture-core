@@ -24,7 +24,9 @@ CLONERS = pytest.mark.parametrize(
 def any_store(request) -> BundleStore:
     """Each `BundleStore` implementation, empty; ``s3`` runs on moto."""
     if request.param == "memory":
-        return request.getfixturevalue("store")
+        store = request.getfixturevalue("store")
+        assert isinstance(store, BundleStore)
+        return store
     return S3BundleStore(client=request.getfixturevalue("s3_client"))
 
 
@@ -200,7 +202,7 @@ class TestS3BundleStore:
         assert calls == [("s3",)]
 
     def test_concurrent_first_use_opens_one_client(self, monkeypatch):
-        calls: list[tuple] = []
+        calls: list[tuple[object, ...]] = []
         client = object()
 
         def _slow_client(*args, **_kw):

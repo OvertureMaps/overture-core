@@ -45,17 +45,17 @@ def enable_zipfile_deflate64() -> None:
 
         def decompress(self, data: bytes) -> bytes:
             try:
-                return self._inflater.inflate(data)
+                return bytes(self._inflater.inflate(data))
             except ValueError as exc:
                 raise zipfile.BadZipFile(f"Corrupt Deflate64 stream: {exc}") from exc
 
         @property
         def eof(self) -> bool:
-            return self._inflater.eof
+            return bool(self._inflater.eof)
 
     orig_get = getattr(zipfile, "_get_decompressor")
 
-    def _get_decompressor(compress_type):
+    def _get_decompressor(compress_type: int) -> object:
         if compress_type == ZIP_DEFLATE64:
             return _Deflate64Decompressor()
         return orig_get(compress_type)

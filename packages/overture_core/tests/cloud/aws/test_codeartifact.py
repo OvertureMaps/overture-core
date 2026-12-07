@@ -253,7 +253,7 @@ class TestMavenCoordinates:
 
 
 class _Head:
-    def __init__(self, present: set, status: int = 404):
+    def __init__(self, present: set[str], status: int = 404):
         self.present = present
         self.status = status
         self.urls = []

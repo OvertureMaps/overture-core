@@ -79,9 +79,19 @@ class TestLatestRelease:
         with patch(PATCH_GET, side_effect=_mcapi(families=[])):
             assert McapiClient("key").latest_release() is None
 
+    def test_null_or_malformed_family_id(self):
+        for bad_family in ({"id": None}, {}, {"id": "abc"}, {"id": True}):
+            with patch(PATCH_GET, side_effect=_mcapi(families=[bad_family])):
+                assert McapiClient("key").latest_release() is None
+
     def test_no_product(self):
         with patch(PATCH_GET, side_effect=_mcapi(products=[])):
             assert McapiClient("key").latest_release() is None
+
+    def test_null_or_malformed_product_id(self):
+        for bad_product in ({"id": None}, {}, {"id": "abc"}, {"id": False}):
+            with patch(PATCH_GET, side_effect=_mcapi(products=[bad_product])):
+                assert McapiClient("key").latest_release() is None
 
     def test_no_released_versions(self):
         with patch(PATCH_GET, side_effect=_mcapi(releases=[])):

@@ -65,7 +65,7 @@ def _parse_wkt_envelope(wkt: str) -> Envelope:
         raise ValueError(
             f"test_area WKT is not a valid polygon ({explain_validity(geom)}): {wkt!r}"
         )
-    min_lon, min_lat, max_lon, max_lat = geom.bounds
+    min_lon, min_lat, max_lon, max_lat = map(float, geom.bounds)
     if not (-180.0 <= min_lon and max_lon <= 180.0):
         raise ValueError(f"test_area longitudes must be in [-180, 180], got: {wkt!r}")
     if not (-90.0 <= min_lat and max_lat <= 90.0):

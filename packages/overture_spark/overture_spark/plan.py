@@ -31,7 +31,7 @@ DEFAULT_MAX_PLAN_CHARS = 10_000_000
 class PlanTooLargeError(AssertionError):
     """A DataFrame's plan string exceeds the allowed size."""
 
-    def __init__(self, size: int, max_chars: int):
+    def __init__(self, size: int, max_chars: int) -> None:
         super().__init__(
             f"Spark plan is {size:,} chars, over the limit of {max_chars:,}. "
             "The plan likely grows with the number of unions, joins or "

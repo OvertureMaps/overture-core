@@ -28,7 +28,9 @@ class ServerlessPythonJob(ABC):
         self.execute_job()
         print(f"Job {self.__class__.__name__} completed successfully")
 
-    def get_param(self, name: str, default=None, is_required: bool = True):
+    def get_param(
+        self, name: str, default: Any = None, is_required: bool = True
+    ) -> Any:
         value = self._params.get(name, default)
         if isinstance(value, str):
             value = value.strip() or None

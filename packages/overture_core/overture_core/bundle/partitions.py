@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Any
 from urllib.parse import urlparse
 
@@ -67,7 +67,7 @@ def _split_run_uri(s3_uri: str) -> tuple[str, str, str | None]:
     return (
         parsed.netloc,
         _dir_prefix(parent),
-        run_match.group(1) if run_match else None,
+        str(run_match.group(1)) if run_match else None,
     )
 
 
@@ -75,7 +75,7 @@ def _resolve_partitions(
     bucket: str,
     root_path: str,
     partition_keys: list[str],
-    overrides: dict[str, str] | None = None,
+    overrides: Mapping[str, object] | None = None,
     required_markers: tuple[str, ...] = ("success",),
     *,
     store: BundleStore | None = None,
@@ -257,7 +257,9 @@ def _walk_partitions(
     """
     store = _store_or_default(store)
 
-    def _walk(prefix: str, remaining: list[str], acc: dict[str, str]):
+    def _walk(
+        prefix: str, remaining: list[str], acc: dict[str, str]
+    ) -> Iterator[dict[str, str]]:
         if not remaining:
             yield dict(acc)
             return
