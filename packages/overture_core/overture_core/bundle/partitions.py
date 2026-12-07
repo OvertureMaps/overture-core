@@ -24,7 +24,7 @@ def _compose_root(root_path: str, namespace: str = "") -> str:
     """Join an optional *namespace* and *root_path* into a bundle root prefix."""
     root = root_path.strip("/")
     namespace = (namespace or "").strip("/")
-    return f"{namespace}/{root}" if namespace else root
+    return "/".join(part for part in (namespace, root) if part)
 
 
 def _dir_prefix(path: str) -> str:
