@@ -1,3 +1,22 @@
 # Shared ty config; pass with `--config-file ty.toml --project packages/<pkg>`
 # and `--python packages/<pkg>/.venv` so third-party imports resolve.
-# Default rule set: every default-error rule must stay at zero.
+#
+# All default-error rules plus the opt-in rules below are enforced across every
+# package and its tests. Two opt-in rules stay off:
+# - truthiness-test-of-none-union: `if not s` intentionally treats "" and None
+#   the same way as unset across AWS/Iceberg/bundle config helpers.
+# - missing-override-decorator: `typing.override` requires Python 3.12+, while
+#   overture_core/overture_spark support >=3.11 and overture_serverless >=3.10
+#   without adding typing_extensions to base dependencies.
+[rules]
+blanket-ignore-comment = "error"
+disjoint-cast = "error"
+missing-direct-dependency = "error"
+missing-type-argument = "error"
+possibly-missing-attribute = "error"
+possibly-missing-import = "error"
+possibly-unresolved-reference = "error"
+redundant-condition-strict = "error"
+unsound-assignment = "error"
+unsound-return = "error"
+unsound-yield = "error"

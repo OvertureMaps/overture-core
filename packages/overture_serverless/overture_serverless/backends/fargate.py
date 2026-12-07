@@ -175,7 +175,7 @@ def fargate_task_group(
     output_path: str | None = None,
     run_operator_factory: "Callable[..., Any] | None" = None,
     reattach: bool = True,
-):
+) -> TaskGroup:
     """Run any container image on AWS ECS Fargate as a register -> run ->
     teardown Airflow task group.
 
@@ -369,7 +369,7 @@ class _CodeArtifactPipIndexUrlEcsOperator(EcsRunTaskOperator):
         codeartifact_repo: str,
         codeartifact_region: str,
         target_container_name: str,
-        **kwargs,
+        **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         self._ca_domain = codeartifact_domain
@@ -418,7 +418,7 @@ class _CodeArtifactPipIndexUrlEcsOperator(EcsRunTaskOperator):
         environment.append({"name": "PIP_INDEX_URL", "value": pip_index_url})
 
     @override
-    def _start_task(self):
+    def _start_task(self) -> Any:
         # Only a fresh launch needs a token: when ``reattach`` finds a running
         # task, ``_start_task`` is skipped, so a CodeArtifact outage cannot
         # block reconnecting to it.
@@ -469,7 +469,7 @@ def serverless_python_task_group(
     codeartifact_repo: str = "overture",
     output_path: str | None = None,
     reattach: bool = True,
-):
+) -> TaskGroup:
     """Run a Python job on the AWS ECS Fargate serverless backend.
 
     The pip-install/module-dispatch flavor of :func:`fargate_task_group`: it
@@ -563,7 +563,7 @@ def serverless_python_task_group(
     )
     family = f"serverless-python-{family_suffix}"
 
-    def _build_run_operator(**run_operator_kwargs) -> EcsRunTaskOperator:
+    def _build_run_operator(**run_operator_kwargs: Any) -> EcsRunTaskOperator:
         return _CodeArtifactPipIndexUrlEcsOperator(
             codeartifact_domain=codeartifact_domain,
             codeartifact_owner=codeartifact_owner,

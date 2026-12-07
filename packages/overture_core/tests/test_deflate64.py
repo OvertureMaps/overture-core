@@ -31,10 +31,10 @@ class _Deflate64Compressor:
         self._d = inflate64.Deflater()
 
     def compress(self, data: bytes) -> bytes:
-        return self._d.deflate(data)
+        return bytes(self._d.deflate(data))
 
     def flush(self) -> bytes:
-        return self._d.flush()
+        return bytes(self._d.flush())
 
 
 def _write_deflate64_zip(path: Path, entries: dict[str, bytes]) -> None:

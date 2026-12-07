@@ -51,7 +51,7 @@ def read_schema_version_from_rc_bundle(
             if isinstance(section_val, dict):
                 schema_version = section_val.get("parameters", {}).get("schema_version")
                 if schema_version:
-                    return schema_version
+                    return str(schema_version)
     raise RuntimeError(f"schema_version not found in s3://{scratch_bucket}/{key}")
 
 

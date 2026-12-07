@@ -3,6 +3,7 @@
 import logging
 from dataclasses import asdict, dataclass
 from enum import Enum
+from typing import Any
 
 import boto3
 from botocore.exceptions import ClientError
@@ -45,7 +46,7 @@ class ObjectTagsMode(str, Enum):
 def s3_task_options(
     preserve_deleted_files: PreserveDeletedFilesMode = PreserveDeletedFilesMode.REMOVE,
     verify_mode: VerifyMode = VerifyMode.ONLY_FILES_TRANSFERRED,
-) -> dict:
+) -> dict[str, str]:
     """Build the ``Options`` block for an S3-to-S3 DataSync task."""
     return {
         "PreserveDeletedFiles": preserve_deleted_files.value,
@@ -55,7 +56,7 @@ def s3_task_options(
 
 def azure_blob_task_options(
     verify_mode: VerifyMode = VerifyMode.ONLY_FILES_TRANSFERRED,
-) -> dict:
+) -> dict[str, str]:
     """Build the ``Options`` block for an S3-to-Azure-Blob DataSync task.
 
     Two settings are forced regardless of caller preference because Azure
@@ -114,7 +115,7 @@ class TaskExecutionSummary:
     def total_duration_human(self) -> str:
         return f"{self.total_duration_ms / 1000:.2f}s"
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["bytes_transferred_human"] = self.bytes_transferred_human
         data["total_duration_human"] = self.total_duration_human
@@ -129,7 +130,7 @@ def format_bytes(size: int) -> str:
     return f"{size} B"
 
 
-def summarize_task_execution(description: dict) -> TaskExecutionSummary:
+def summarize_task_execution(description: dict[str, Any]) -> TaskExecutionSummary:
     """Reduce a ``DescribeTaskExecution`` response to a :class:`TaskExecutionSummary`."""
     result = description.get("Result", {})
     return TaskExecutionSummary(
@@ -190,13 +191,13 @@ def find_location_arn(location_uri: str, region: str | None = None) -> str | Non
     for page in ds.get_paginator("list_locations").paginate():
         for loc in page.get("Locations", []):
             if loc.get("LocationUri", "").rstrip("/") == target:
-                return loc["LocationArn"]
+                return str(loc["LocationArn"])
     return None
 
 
 def describe_azure_blob_location(
     location_uri: str, region: str | None = None
-) -> dict | None:
+) -> dict[str, Any] | None:
     """Return ``DescribeLocationAzureBlob`` for the location at *location_uri*.
 
     Returns ``None`` if no location matches. Handy in failure callbacks for
@@ -271,4 +272,4 @@ def refresh_azure_blob_location(
     logger.info(
         "Created Azure location %s for %s", response["LocationArn"], expected_uri
     )
-    return response["LocationArn"]
+    return str(response["LocationArn"])

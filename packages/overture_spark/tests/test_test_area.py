@@ -80,8 +80,11 @@ class TestAreaSql(unittest.TestCase):
         self.assertIn(f"ST_GeomFromText('{ICELAND_TRIANGLE}')", sql)
 
     def test_empty_area_noop_without_spark(self):
-        sentinel = object()
-        self.assertIs(filter_df_to_area(sentinel, ""), sentinel)
+        for area in ("", None):
+            with self.subTest(area=area):
+                df = Mock()
+                self.assertIs(filter_df_to_area(df, area), df)
+                df.where.assert_not_called()
 
 
 @pytest.mark.spark

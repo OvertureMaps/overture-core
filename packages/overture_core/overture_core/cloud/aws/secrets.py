@@ -14,4 +14,4 @@ def get_secret_string(secret_name: str, region: str | None = None) -> str:
         region: Region of the secret. Defaults to boto3's own resolution.
     """
     sm = boto3.client("secretsmanager", region_name=region)
-    return sm.get_secret_value(SecretId=secret_name)["SecretString"].strip()
+    return str(sm.get_secret_value(SecretId=secret_name)["SecretString"]).strip()

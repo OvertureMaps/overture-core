@@ -12,13 +12,12 @@ Monorepo of independently released Python packages under `packages/`, managed wi
 
 ## Typing
 
-Type checking uses [ty](https://docs.astral.sh/ty/). It is scoped per package in `[tool.ty.src] include`, so adding a module to the checked set is opt-in. The `types` job in `.github/workflows/lint.yml` runs it for every package.
+All packages ship a PEP 561 `py.typed` marker and are checked across every module and test file with [ty](https://docs.astral.sh/ty/) using the shared root `ty.toml`. Ruff's `ANN` rules enforce parameter and return annotations on all non-test code. The `types` job in `.github/workflows/lint.yml` runs `ty` and verifies `py.typed` in each built wheel.
 
-- Run it from the package directory: `uvx ty check`. The config, including the enabled opt-in rules, is in that package's `pyproject.toml`.
-- Annotate every function in a checked module, including `-> None` on `__init__` and `__post_init__`.
-- Add a new module to `include` when it is written, or the rules do not apply to it.
-- Avoid `cast` and `Any`. Take untrusted data such as parsed TOML or JSON as `object` and narrow it with `isinstance` or a `TypeGuard`, so a bad value fails at load with a clear message.
+- Run `ty` from the repo root the same way CI does: `uv run ty check --project packages/<pkg> --config-file ty.toml --python packages/<pkg>/.venv`.
+- Annotate every function and method in package source code, including `-> None` on `__init__` and `__post_init__`.
+- Avoid `cast` and `Any` outside untyped SDK boundaries (boto3, PySpark JVM, Airflow, JSON). Take untrusted data such as parsed TOML or JSON as `object` and narrow it with `isinstance` or a `TypeGuard`, so a bad value fails at load with a clear message.
 - Use `Literal` types for closed sets of strings, and validate them at the boundary where untyped data enters.
 - Import optional-extra types under `TYPE_CHECKING` and quote the annotation, so the base install does not need the extra.
 - When a suppression is unavoidable, name the rule: `# ty: ignore[invalid-assignment]`. `blanket-ignore-comment` is an error.
-- Checking tests is fine, but a test that deliberately breaks a type (frozen dataclass assignment, invalid literal) takes a named `# ty: ignore[...]`.
+- Tests are checked by `ty`; a test that deliberately breaks a type (frozen dataclass assignment, invalid literal) takes a named `# ty: ignore[...]`.

@@ -72,7 +72,7 @@ class S3Access:
     secret_key: str | None = field(default=None, repr=False)
     session_token: str | None = field(default=None, repr=False)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if (self.access_key is None) != (self.secret_key is None):
             raise ValueError("access_key and secret_key must be set together")
         if self.session_token is not None and self.access_key is None:
@@ -151,7 +151,7 @@ def boto3_session(access: S3Access) -> boto3.Session:
     )
 
 
-def s3_client(access: S3Access, **client_kwargs) -> botocore.client.BaseClient:
+def s3_client(access: S3Access, **client_kwargs: Any) -> botocore.client.BaseClient:
     """boto3 S3 client for ``access``, built from the cached session.
 
     Sessions aren't thread-safe, so client creation is serialized."""
@@ -161,7 +161,9 @@ def s3_client(access: S3Access, **client_kwargs) -> botocore.client.BaseClient:
 
 
 @functools.cache
-def pyarrow_s3_filesystem(access: S3Access) -> pyarrow.fs.S3FileSystem:
+def pyarrow_s3_filesystem(
+    access: S3Access,
+) -> pyarrow.fs.S3FileSystem:  # ty: ignore[possibly-missing-attribute]
     """A PyArrow S3 filesystem for ``access``, cached per process.
 
     With ``role_arn``, PyArrow assumes the role, with the default chain's
@@ -170,14 +172,16 @@ def pyarrow_s3_filesystem(access: S3Access) -> pyarrow.fs.S3FileSystem:
     """
     from pyarrow import fs
 
+    # pyarrow.fs imports S3FileSystem inside a try/except ImportError block.
+    s3_fs = fs.S3FileSystem  # ty: ignore[possibly-missing-attribute]
     if _has(access.role_arn):
-        return fs.S3FileSystem(
+        return s3_fs(
             role_arn=access.role_arn,
             session_name=_SESSION_NAME,
             external_id=_external_id(access.role_arn),
             region=access.region,
         )
-    return fs.S3FileSystem(
+    return s3_fs(
         access_key=access.access_key,
         secret_key=access.secret_key,
         session_token=access.session_token,
@@ -212,7 +216,7 @@ def _assumed_role_session(role_arn: str) -> botocore.session.Session:
     if _has(external_id):
         extra_args["ExternalId"] = external_id
 
-    def create_client(*args, **kwargs):
+    def create_client(*args: Any, **kwargs: Any) -> Any:
         # Refreshes run on whichever thread needs credentials.
         with _CLIENT_LOCK:
             return session.create_client(*args, **kwargs)
@@ -220,7 +224,7 @@ def _assumed_role_session(role_arn: str) -> botocore.session.Session:
     class AssumedRole(CredentialProvider):
         METHOD = "assume-role"
 
-        def load(self):
+        def load(self) -> DeferredRefreshableCredentials | None:
             source = botocore.session.Session().get_credentials()
             if source is None:
                 return None

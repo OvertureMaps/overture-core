@@ -72,7 +72,7 @@ class NonSeekableReader:
 
     def readinto(self, buffer: bytearray | memoryview) -> int:
         """Read bytes into ``buffer`` and return the number read."""
-        return self._fileobj.readinto(buffer)  # ty: ignore[missing-attribute]
+        return int(self._fileobj.readinto(buffer))  # ty: ignore[missing-attribute]
 
     def readable(self) -> bool:
         """Return True: the wrapper is read-only."""

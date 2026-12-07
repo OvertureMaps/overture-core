@@ -14,7 +14,7 @@ from unittest.mock import patch
 from overture_core.stac.latest_release_job import LatestRelease
 
 
-def _run(params: dict, resolved: str = "2026-06-01.0") -> Any:
+def _run(params: dict[str, object], resolved: str = "2026-06-01.0") -> Any:
     with patch(
         "overture_core.stac.latest_release_job.read_latest_release_from_stac",
         return_value=resolved,

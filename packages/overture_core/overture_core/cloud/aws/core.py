@@ -15,7 +15,7 @@ def get_account_id() -> str:
     lifetime — the account ID for a given credential set never changes
     mid-run, and repeated STS calls are wasted latency.
     """
-    return boto3.client("sts").get_caller_identity()["Account"]
+    return str(boto3.client("sts").get_caller_identity()["Account"])
 
 
 def get_region(default: str = "us-west-2") -> str:

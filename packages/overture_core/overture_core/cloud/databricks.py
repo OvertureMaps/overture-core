@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 class DBFSUploader:
     """Uploads a local directory tree to DBFS, preserving its relative layout."""
 
-    def __init__(self, client: "WorkspaceClient"):
+    def __init__(self, client: "WorkspaceClient") -> None:
         self.client = client
 
     def upload_directory(self, local_directory: str, dbfs_directory: str) -> list[str]:

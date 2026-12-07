@@ -2,6 +2,7 @@
 
 import logging
 from dataclasses import asdict, dataclass, field
+from typing import Any
 
 import boto3
 
@@ -11,8 +12,8 @@ logger = logging.getLogger(__name__)
 
 
 def build_awsvpc_network_configuration(
-    networking_info: dict, *, public: bool = True
-) -> dict:
+    networking_info: dict[str, Any], *, public: bool = True
+) -> dict[str, Any]:
     """Build an ECS ``networkConfiguration`` block from a networking-info dict.
 
     *networking_info* is the shape typically stored in a single config value:
@@ -57,7 +58,7 @@ class ContainerImageInfo:
     digest: str
     tags: list[str] = field(default_factory=list)
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 

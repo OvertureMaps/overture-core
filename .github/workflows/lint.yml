@@ -54,6 +54,21 @@ jobs:
         env:
           PACKAGE: ${{ matrix.package }}
         run: uv run ty check --project "packages/$PACKAGE" --config-file ty.toml --python "packages/$PACKAGE/.venv"
+      - name: Verify py.typed in built wheel
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          uv build --wheel "packages/$PACKAGE" --out-dir "dist-$PACKAGE"
+          python3 -c '
+          import os, pathlib, zipfile
+          pkg = os.environ["PACKAGE"]
+          wheels = list(pathlib.Path(f"dist-{pkg}").glob("*.whl"))
+          assert len(wheels) == 1, f"expected 1 wheel, found {wheels}"
+          marker = f"{pkg}/py.typed"
+          with zipfile.ZipFile(wheels[0]) as zf:
+              assert marker in zf.namelist(), f"{marker} missing from {wheels[0]}"
+          print(f"Verified {marker} in {wheels[0]}")
+          '
 
   # Rollup status job - require this in branch protection
   rollup-lint-status:

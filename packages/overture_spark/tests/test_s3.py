@@ -448,7 +448,7 @@ def pyarrow_kwargs(monkeypatch):
     from pyarrow import fs
 
     calls = []
-    real = fs.S3FileSystem
+    real = fs.S3FileSystem  # ty: ignore[possibly-missing-attribute]
 
     def spy(**kwargs):
         calls.append(kwargs)

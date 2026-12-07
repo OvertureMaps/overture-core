@@ -579,18 +579,19 @@ class Bundle:
         Use `find_previous_partition` to tell "no prior partition" from "none
         usable", or to get the baseline kind.
         """
-        return self.find_previous_partition(
+        data_uri = self.find_previous_partition(
             partition_key=partition_key,
             required_markers=required_markers,
             same_value_fallback=same_value_fallback,
         )["data_uri"]
+        return str(data_uri) if data_uri is not None else None
 
     def find_previous_partition(
         self,
         partition_key: str = "version",
         required_markers: tuple[str, ...] = ("success",),
         same_value_fallback: bool = False,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """Find the most recent usable prior value for *partition_key*.
 
         Prior values under the current bundle's prefix are tried newest
