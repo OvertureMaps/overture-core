@@ -1,17 +1,7 @@
 """Framework-agnostic MapRoulette API clients.
 
-MapRoulette turned off its v2 API keys and Remote GeoJSON challenges, so the
-`MapRouletteClient` project, challenge and rebuild calls below no longer work
-against maproulette.org. Use `MapRouletteTaskUploader`, which replaces a
-challenge's tasks through API v3, ``PUT /api/v3/challenges/{id}/tasks``,
-authenticated by a personal access token with the ``challenges:write`` scope.
-The body is the challenge's complete task set as NDJSON. MapRoulette creates
-tasks for new ids, updates changed ones (keeping their status), reopens closed
-tasks whose ids come back and closes open tasks whose ids are missing. The
-upload is atomic: one invalid task fails it and leaves the challenge as it was.
-`to_v3_tasks` turns `MapRouletteClient.build_feature_collection` features into
-tasks v3 accepts, skipping any too large for v3's limits. v3 has no endpoints
-to create or edit projects and challenges; create them in the MapRoulette UI.
+``MapRouletteTaskUploader`` replaces a challenge's tasks through API v3, and
+``to_v3_tasks`` builds those tasks from ``build_feature_collection`` features.
 
 ``MapRouletteClient`` owns the project/challenge lifecycle against the
 MapRoulette API for a single project: create-or-update, admin sync (via the
@@ -490,24 +480,10 @@ def to_v3_tasks(
 ) -> list[dict[str, object]]:
     """Convert `MapRouletteClient.build_feature_collection` features into v3 tasks.
 
-    v3 rejects a whole upload over one bad feature, so this:
-    - keys each task by the long form of ``properties.identifier`` (the flag_id),
-      or of ``properties.osmIdentifier`` when the flag_id is null, as it is for
-      deletions without a version;
-    - drops the top-level ``priority`` member, which v3 doesn't allow
-      (``properties.priority`` still carries the severity);
-    - repairs geometry that PostGIS finds invalid, which includes geometry made
-      invalid by the coordinate rounding in ``build_feature_collection``. The
-      repair can change the geometry type, e.g. a self-intersecting polygon
-      becomes a multipolygon;
-    - simplifies geometry too large for the line limit, growing the tolerance 4x
-      per attempt and falling back to the bounding box;
-    - skips, with a logged warning, a task that still doesn't fit the line limit
-      or whose properties exceed `MAX_PROPERTIES_BYTES`, so the rest of the
-      challenge can still be uploaded;
-    - keeps the first task that fits for each key (compared case-insensitively,
-      as v3 does). Features arrive sorted by severity, so that is the most severe
-      violation.
+    v3 rejects a whole upload over one bad task, so tasks are repaired or
+    shrunk to fit its rules, and any that still don't fit are skipped with a
+    warning. Features arrive sorted by severity, so keeping the first task for
+    each id keeps the most severe violation.
 
     Raises:
         ValueError: A feature has no string ``identifier`` or ``osmIdentifier``.
@@ -608,13 +584,10 @@ def ndjson_line(task: Mapping[str, object]) -> str:
 def _retrying_session(base_url: str) -> requests.Session:
     """A session that retries MapRoulette's transient failures.
 
-    Lookups are retried on 502, 503, 504 and 524 (Cloudflare timing out waiting
-    for MapRoulette). An upload is retried only on 503, which MapRoulette returns
-    before applying anything (urllib3 honours its Retry-After). A 504, a 524 or a
-    read timeout can arrive while MapRoulette is still applying the upload, and a
-    replay would only wait behind it on the challenge's lock, so those raise.
-    urllib3 checks the method before the status, so each policy gets its own
-    adapter, mounted on the URL prefix it serves.
+    An upload is retried only on 503, which MapRoulette returns before applying
+    anything; a 504, 524 or read timeout can arrive while it is still applying the
+    upload. urllib3 checks the method before the status, so each policy needs its
+    own adapter.
     """
     lookups = Retry(
         total=5,
@@ -703,9 +676,8 @@ class MapRouletteTaskUploader:
         """
         Args:
             base_url: MapRoulette's URL, e.g. ``https://maproulette.org``.
-            access_token: A personal access token (``mrt_...``) with the
-                ``challenges:write`` scope, from a user with write access to the
-                challenges it uploads to.
+            access_token: A personal access token with the ``challenges:write``
+                scope.
             session: Defaults to a session that retries MapRoulette's transient
                 failures.
 
@@ -721,8 +693,7 @@ class MapRouletteTaskUploader:
     def find_challenge_id(self, project_name: str, challenge_name: str) -> int:
         """Look up a challenge's id by its project's name and its own name.
 
-        v3 has no lookup by name, so this uses MapRoulette's public v2 reads, which
-        need no API key. The token isn't sent to them.
+        v3 has no lookup by name, so this uses the public v2 reads, without the token.
 
         Raises:
             requests.HTTPError: The project or challenge doesn't exist.
@@ -751,15 +722,11 @@ class MapRouletteTaskUploader:
     ) -> dict[str, object]:
         """Replace the challenge's tasks with ``tasks`` (see `to_v3_tasks`).
 
-        An empty ``tasks`` closes every open task.
-
         Returns:
-            MapRoulette's upload summary: counts of ``created``, ``updated``,
-            ``unchanged``, ``reopened`` and ``closed`` tasks, and ``open_tasks``.
+            MapRoulette's upload summary.
 
         Raises:
-            requests.HTTPError: MapRoulette rejected the upload. The message lists
-                each rejected task's line, key and reason.
+            requests.HTTPError: MapRoulette rejected the upload.
         """
         body = "".join(ndjson_line(task) + "\n" for task in tasks)
         response = self._session.put(
