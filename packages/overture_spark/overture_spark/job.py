@@ -5,17 +5,17 @@ import time
 import traceback
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Dict, Union, cast
+from typing import TYPE_CHECKING, Any, Self, cast
 
 from overture_spark import SparkPlatform, getSparkSedonaSession
 from overture_spark.plan import DEFAULT_MAX_PLAN_CHARS, PlanTooLargeError, plan_size
 from overture_spark.test_area import filter_df_to_area, validate_area
 
 if TYPE_CHECKING:
-    from pyspark.sql import SparkSession
+    from pyspark.sql import DataFrame, SparkSession, SQLContext
 
 
-def pretty_print_elapsed_time(elapsed_ms: float):
+def pretty_print_elapsed_time(elapsed_ms: float) -> str:
     """
     Converts and pretty-prints the elapsed time from milliseconds to
     hours, minutes, seconds, and milliseconds.
@@ -29,7 +29,7 @@ def pretty_print_elapsed_time(elapsed_ms: float):
 _UNSET_TEXT = {"", "none", "null"}
 
 
-def is_unset(value) -> bool:
+def is_unset(value: object) -> bool:
     """True for None and for text that is empty, "none" or "null" after
     stripping, in any case. DAGs send "none" to mean "use the default", and
     Airflow renders a null param as the text "None"."""
@@ -39,7 +39,7 @@ def is_unset(value) -> bool:
 
 
 class MissingParameterError(Exception):
-    def __init__(self, param_name):
+    def __init__(self, param_name: str) -> None:
         super().__init__(f"Missing required parameter: '{param_name}'")
         self.param_name = param_name
 
@@ -56,16 +56,16 @@ class JobResult:
         params (dict): Parameters with which the job was run.
     """
 
-    def __init__(self):
-        self.isSuccess = False
-        self.messages = []
-        self.elapsed = 0.0
-        self.exception = None
-        self.exception_traceback = []
-        self.params = {}
-        self.data = {}
+    def __init__(self) -> None:
+        self.isSuccess: bool = False
+        self.messages: list[Any] = []
+        self.elapsed: float = 0.0
+        self.exception: Exception | None = None
+        self.exception_traceback: list[str] = []
+        self.params: dict[str, Any] = {}
+        self.data: dict[str, Any] = {}
 
-    def log(self, message):
+    def log(self, message: Any) -> None:
         """
         Adds a message to the result's messages
 
@@ -74,7 +74,7 @@ class JobResult:
         """
         self.messages.append(message)
 
-    def to_json(self) -> Dict:
+    def to_json(self) -> dict[str, Any]:
         """
         Converts the result object to a dict that can be serialized as JSON string.
         """
@@ -103,18 +103,18 @@ class SparkSedonaJob(ABC):
     already running on a cluster.
     """
 
-    def __init__(self):
-        self.spark_platform = None
+    def __init__(self) -> None:
+        self.spark_platform: SparkPlatform | None = None
         self.spark: SparkSession = None  # ty: ignore[invalid-assignment]  # set by init_spark_for_platform
         self.start: float = 0.0
-        self.result = self.get_result()
-        self.sql = None
+        self.result: JobResult = self.get_result()
+        self.sql: SQLContext | None = None
 
     def init_spark_for_platform(
         self,
         spark_platform: SparkPlatform | None = None,
-        extra_spark_conf: Union[str, Dict[str, str]] = "{}",
-    ):
+        extra_spark_conf: str | dict[str, str] = "{}",
+    ) -> Self:
         # Lazy: this is the only place SparkSedonaJob touches pyspark directly,
         # matching getSparkSedonaSession's lazy-import convention.
         from pyspark.sql import SQLContext
@@ -144,7 +144,7 @@ class SparkSedonaJob(ABC):
         # This can be overridden by child classes
         return JobResult()
 
-    def log(self, message):
+    def log(self, message: Any) -> None:
         """Logs a message into the result object and prints it to stdout."""
         # TODO: where (else) do we want to log these?
         timestamp = datetime.now().isoformat()
@@ -157,7 +157,7 @@ class SparkSedonaJob(ABC):
             self.result.messages.append(message_w_timestamp)
             print(message_w_timestamp)
 
-    def log_data(self, key, value, is_secret=False):
+    def log_data(self, key: str, value: Any, is_secret: bool = False) -> None:
         """Adds a key-value pair of information to the result object and also prints it."""
         if not is_secret:
             print(
@@ -165,7 +165,7 @@ class SparkSedonaJob(ABC):
             )
         self.result.data[key] = value
 
-    def check_output_writable(self, output_path):
+    def check_output_writable(self, output_path: str) -> None:
         """Verify that the output path is writable before starting processing."""
         output_path = output_path.replace("s3://", "s3a://")
         self.log(f"Checking output path is writable: {output_path}")
@@ -204,7 +204,7 @@ class SparkSedonaJob(ABC):
 
     def check_plan_size(
         self,
-        df,
+        df: DataFrame,
         max_chars: int = DEFAULT_MAX_PLAN_CHARS,
         fail: bool = False,
         name: str = "DataFrame",
@@ -230,12 +230,12 @@ class SparkSedonaJob(ABC):
         return size
 
     @abstractmethod
-    def execute_job(self):
+    def execute_job(self) -> None:
         """
         Abstract method that defines the main logic of the job which should be implemented by child classes.
         """
 
-    def run(self, params: Union[Dict, str] = "{}") -> JobResult:
+    def run(self, params: dict[str, Any] | str = "{}") -> JobResult:
         if not self.spark:
             self.init_spark_for_platform()
 
@@ -324,11 +324,11 @@ class SparkSedonaJob(ABC):
 
     def apply_test_area_filter(
         self,
-        df,
+        df: DataFrame,
         geometry_col: str = "geometry",
         is_wkb: bool = True,
         test_area: str | None = None,
-    ):
+    ) -> DataFrame:
         """Filter df to the job's test_area param; no-op when the param is unset.
 
         Rows with NULL geometry are kept and invalid geometries do not raise

@@ -8,6 +8,7 @@ themselves are covered in ``test_catalog.py``.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from unittest.mock import patch
 
 import pytest
@@ -16,7 +17,7 @@ from overture_core.stac.job import PublishStac
 
 
 def _run(
-    params: dict,
+    params: Mapping[str, object],
     *,
     existing_schemas: dict[str, str] | None = None,
     public_releases: list[str] | None = None,

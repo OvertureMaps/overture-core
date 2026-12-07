@@ -79,7 +79,8 @@ def object_last_modified(
         if exc.response.get("Error", {}).get("Code") in ("404", "NoSuchKey"):
             return None
         raise
-    return response.get("LastModified")
+    last_modified = response.get("LastModified")
+    return last_modified if isinstance(last_modified, datetime.datetime) else None
 
 
 def prefix_exists(bucket: str, prefix: str, *, client: Any = None) -> bool:
@@ -91,7 +92,7 @@ def prefix_exists(bucket: str, prefix: str, *, client: Any = None) -> bool:
     client to reuse; see `_s3`.
     """
     response = _s3(client).list_objects_v2(Bucket=bucket, Prefix=prefix, MaxKeys=1)
-    return response.get("KeyCount", 0) > 0
+    return bool(response.get("KeyCount", 0) > 0)
 
 
 def bucket_writable(bucket: str, test_key: str | None = None) -> bool:
@@ -278,7 +279,7 @@ def console_url(
 
 def read_parquet_prefix(
     s3_uri: str, columns: list[str] | None = None
-) -> list[dict] | None:
+) -> list[dict[str, Any]] | None:
     """Read every ``.parquet`` object under *s3_uri* into a list of row dicts.
 
     Suited to small result sets (job outputs, manifests), not bulk data:
@@ -330,7 +331,7 @@ def get_object_bytes(bucket: str, key: str, *, client: Any = None) -> bytes | No
         if exc.response.get("Error", {}).get("Code") in ("404", "NoSuchKey"):
             return None
         raise
-    return response["Body"].read()
+    return bytes(response["Body"].read())
 
 
 def put_object(
@@ -368,10 +369,12 @@ def presigned_url(
     seconds; S3 checks the object only when the URL is used.  *client* is an
     optional boto3 S3 client to reuse; see `_s3`.
     """
-    return _s3(client).generate_presigned_url(
-        "get_object",
-        Params={"Bucket": bucket, "Key": key},
-        ExpiresIn=expires_in,
+    return str(
+        _s3(client).generate_presigned_url(
+            "get_object",
+            Params={"Bucket": bucket, "Key": key},
+            ExpiresIn=expires_in,
+        )
     )
 
 
@@ -386,7 +389,7 @@ class ConditionalWriteConflictError(RuntimeError):
 _CONFLICT_CODES = ("PreconditionFailed", "412", "ConditionalRequestConflict", "409")
 
 
-def _require_conditional_writes(s3) -> None:
+def _require_conditional_writes(s3: Any) -> None:
     # Feature-detect via the service model rather than comparing versions:
     # ``IfMatch`` on PutObject shipped in boto3/botocore 1.35.51, but
     # Glue 5.0 bundles 1.34.x and the package floor stays low for it.
@@ -411,7 +414,7 @@ def get_object_with_etag(bucket: str, key: str) -> tuple[bytes | None, str | Non
         if exc.response.get("Error", {}).get("Code") in ("404", "NoSuchKey"):
             return None, None
         raise
-    return response["Body"].read(), response["ETag"]
+    return bytes(response["Body"].read()), str(response["ETag"])
 
 
 def put_object_if_unchanged(
@@ -579,7 +582,7 @@ class DeletePrefixError(RuntimeError):
     """
 
     def __init__(
-        self, bucket: str, prefix: str, deleted: int, errors: list[dict]
+        self, bucket: str, prefix: str, deleted: int, errors: list[dict[str, Any]]
     ) -> None:
         first = errors[0]
         super().__init__(
@@ -641,7 +644,7 @@ def iter_keys(bucket: str, prefix: str, *, client: Any = None) -> Iterator[str]:
     paginator = _s3(client).get_paginator("list_objects_v2")
     for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
         for obj in page.get("Contents", []):
-            yield obj["Key"]
+            yield str(obj["Key"])
 
 
 def list_common_prefixes(bucket: str, prefix: str, *, client: Any = None) -> list[str]:

@@ -44,7 +44,7 @@ MAX_PLAN_STRING_LENGTH = "100000000"
 
 
 class PackageNotFoundError(Exception):
-    def __init__(self, package_name):
+    def __init__(self, package_name: str) -> None:
         super().__init__(
             f"Package '{package_name}' is not installed or could not be found."
         )
@@ -79,7 +79,7 @@ class SparkPlatform(IntEnum):
             return SparkPlatform.LOCAL
 
     @classmethod
-    def from_str(cls, name):
+    def from_str(cls, name: str) -> "SparkPlatform":
         # Normalize the input name to uppercase
         normalized_name = name.upper()
         if normalized_name in cls.__members__:
@@ -87,13 +87,13 @@ class SparkPlatform(IntEnum):
         raise ValueError(f"{name} is not a valid platform")
 
     @classmethod
-    def isRunningInDatabricks(cls):
+    def isRunningInDatabricks(cls) -> bool:
         if "DATABRICKS_RUNTIME_VERSION" not in os.environ:
             return False
         return find_spec("pyspark.dbutils") is not None
 
     @classmethod
-    def isRunningInDatabricksNotebook(cls):
+    def isRunningInDatabricksNotebook(cls) -> bool:
         # dbutils is injected into the *notebook's* execution namespace
         # (__main__ when run through Databricks' REPL), not into whichever
         # module happens to define this classmethod. A bare `dbutils` name
@@ -104,14 +104,14 @@ class SparkPlatform(IntEnum):
         return main is not None and hasattr(main, "dbutils")
 
     @classmethod
-    def isRunningInGlue(cls):
+    def isRunningInGlue(cls) -> bool:
         try:
             return find_spec("awsglue.utils") is not None
         except ModuleNotFoundError:
             return False
 
     @classmethod
-    def isRunningInWherobots(cls):
+    def isRunningInWherobots(cls) -> bool:
         marker_env_vars = (
             "WHEROBOTS_RUNTIME_VERSION",
             "WHEROBOTS_RUNTIME",
@@ -283,12 +283,13 @@ def getSparkSedonaSession(
     return spark
 
 
-def isLocalSpark(spark):
-    return spark.conf.get("spark.master").startswith("local")
+def isLocalSpark(spark: "SparkSession") -> bool:
+    master = spark.conf.get("spark.master")
+    return bool(master and master.startswith("local"))
 
 
 class HadoopAwsInstaller:
-    def __init__(self):
+    def __init__(self) -> None:
         # Resolve pyspark's own install location via its module spec instead
         # of site.getsitepackages(), which only looks at the interpreter's
         # site-packages directories and returns nothing outside a venv (e.g.
@@ -302,7 +303,7 @@ class HadoopAwsInstaller:
         else:
             self.jarPath = None
 
-    def install(self):
+    def install(self) -> list[str]:
         hadoopVersion = self._getInstalledVersion()
         if not bool(hadoopVersion):
             raise RuntimeError(
@@ -311,7 +312,7 @@ class HadoopAwsInstaller:
             )
         return [f"org.apache.hadoop:hadoop-aws:{hadoopVersion}"]
 
-    def _getInstalledVersion(self):
+    def _getInstalledVersion(self) -> str | None:
         if not bool(self.jarPath):
             return None
         for root, dirs, files in os.walk(self.jarPath):

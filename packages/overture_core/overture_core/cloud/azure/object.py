@@ -7,6 +7,7 @@ for consumers that don't touch Azure.
 
 import logging
 from dataclasses import asdict, dataclass
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,7 @@ class ContentMd5ClearResult:
     cleared: int
     errors: list[str]
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["errors"] = len(self.errors)
         return data
@@ -35,7 +36,7 @@ def clear_content_md5(
     storage_account: str,
     container: str,
     prefix: str,
-    credential,
+    credential: Any,
 ) -> ContentMd5ClearResult:
     """Clear the ``Content-MD5`` property on every blob under *prefix*.
 

@@ -86,7 +86,7 @@ class DataLocation:
     storage_account: str = ""
     data_dir: bool = False
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Validate field requirements based on cloud provider and path mode."""
         # Validate that full_path and component fields are not mixed
         component_fields_used = any([self.prefix, self.partition, self.suffix])

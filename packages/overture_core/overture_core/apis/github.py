@@ -25,6 +25,7 @@ from github import (
 )
 from github.Commit import Commit
 from github.GitRef import GitRef
+from github.GitTreeElement import GitTreeElement
 from github.Issue import Issue
 from github.PullRequest import PullRequest
 from github.NamedUser import NamedUser
@@ -297,7 +298,7 @@ def _file_mode(repo: Repository, tree_sha: str, path: str) -> str | None:
     GitHub truncates on large trees.
     """
 
-    def find(sha: str, name: str):
+    def find(sha: str, name: str) -> GitTreeElement | None:
         return next((e for e in repo.get_git_tree(sha).tree if e.path == name), None)
 
     *dirs, name = path.split("/")

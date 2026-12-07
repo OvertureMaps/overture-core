@@ -46,7 +46,7 @@ def s3_client(moto_s3):
 @pytest.fixture
 def counted_s3(monkeypatch, s3_client):
     """`s3_client` installed as ``boto3.client``, plus a record of every call."""
-    calls: list[tuple] = []
+    calls: list[tuple[object, ...]] = []
 
     def _client(*args, **_kw):
         calls.append(args)

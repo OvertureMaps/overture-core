@@ -20,6 +20,7 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
+    "Typing :: Typed",
 ]
 dependencies = [
     "overture-serverless>=1.0.0",
@@ -126,6 +127,7 @@ build-backend = "setuptools.build_meta"
 include = ["overture_core*"]
 
 [tool.setuptools.package-data]
+"overture_core" = ["py.typed"]
 "overture_core.iceberg" = ["*.toml"]
 
 [tool.setuptools_scm]
@@ -148,26 +150,7 @@ markers = [
     "trino: requires a running Trino coordinator (overture-core[sql-trino]); run via the sql-engines CI workflow, not routine local pytest.",
 ]
 
-# ty is checked on the iceberg subpackage, the sprint, bundle diff, publication
-# and Block Kit modules, and their tests only, with the opt-in rules that catch
-# real mistakes. truthiness-test-of-none-union stays off: the `if not bucket`
-# checks in iceberg deliberately treat an empty string as unset.
-# Run: uvx ty check
-[tool.ty.src]
-include = [
-    "overture_core/iceberg",
-    "tests/test_iceberg.py",
-    "tests/test_iceberg_tables.py",
-    "overture_core/sprint.py",
-    "tests/test_sprint.py",
-    "overture_core/apis/slack.py",
-    "tests/apis/test_slack.py",
-    "overture_core/bundle/diff.py",
-    "tests/bundle/test_diff.py",
-    "overture_core/bundle/publication.py",
-    "tests/bundle/test_publication.py",
-]
-
+# Mirrors the repo-root ty.toml so `uvx ty check` from this directory matches CI.
 [tool.ty.rules]
 blanket-ignore-comment = "error"
 disjoint-cast = "error"

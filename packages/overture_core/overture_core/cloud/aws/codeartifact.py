@@ -32,9 +32,11 @@ def get_codeartifact_token(domain: str, domain_owner: str, region: str) -> str:
     Returns:
         The authorization token string.
     """
-    return boto3.client("codeartifact", region_name=region).get_authorization_token(
-        domain=domain, domainOwner=domain_owner
-    )["authorizationToken"]
+    return str(
+        boto3.client("codeartifact", region_name=region).get_authorization_token(
+            domain=domain, domainOwner=domain_owner
+        )["authorizationToken"]
+    )
 
 
 class PackageVersionStrategy(Enum):
@@ -52,13 +54,13 @@ class CodeArtifactClient:
         repository: str,
         domain: str,
         region_name: str,
-    ):
+    ) -> None:
         self.domain_owner = domain_owner
         self.repository = repository
         self.domain = domain
         self.region_name = region_name
-        self.auth_token = None
-        self.auth_token_expiration = None
+        self.auth_token: str | None = None
+        self.auth_token_expiration: datetime | None = None
 
     @property
     def host(self) -> str:
@@ -79,7 +81,7 @@ class CodeArtifactClient:
             response = boto3.client(
                 "codeartifact", region_name=self.region_name
             ).get_authorization_token(domain=self.domain, domainOwner=self.domain_owner)
-            self.auth_token = response["authorizationToken"]
+            self.auth_token = str(response["authorizationToken"])
             self.auth_token_expiration = response["expiration"]
 
         return self.auth_token

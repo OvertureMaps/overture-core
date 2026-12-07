@@ -15,6 +15,7 @@ for everyone else.
 
 import sys
 import uuid
+from collections.abc import Callable
 
 
 def generate_uuid3(namespace: uuid.UUID, name: str) -> str:
@@ -40,7 +41,7 @@ def generate_uuid5(namespace: uuid.UUID, name: str) -> str:
     return str(uuid.uuid5(namespace, name))
 
 
-def _stdlib_uuid_generator(name: str):
+def _stdlib_uuid_generator(name: str) -> Callable[..., uuid.UUID]:
     """Look up uuid.<name> on the running interpreter, if it exists.
 
     Backs the uuid6/7/8 wrappers below: those RFC 9562 generators only exist

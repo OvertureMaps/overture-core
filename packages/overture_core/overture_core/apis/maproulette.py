@@ -54,7 +54,9 @@ def simplified(name: str) -> str:
     return formatted.strip("_")
 
 
-def _retrying_client(api_cls: type, configuration: "maproulette.Configuration"):
+def _retrying_client(
+    api_cls: type[Any], configuration: "maproulette.Configuration"
+) -> Any:
     """Build a MapRoulette API client whose session retries transient gateway errors.
 
     The MapRoulette gateway intermittently returns 502 (bad gateway) and 524
@@ -87,14 +89,14 @@ class MapRouletteClient:
         name: str,
         description: str,
         common_instructions: str,
-        violation_descriptions: dict,
+        violation_descriptions: dict[str, Any],
         checkin_comment: str,
-        locations: list[dict],
+        locations: list[dict[str, Any]],
         output_bucket: str,
         keywords: list[str] | None = None,
         admins: list[str] | None = None,
         limit: int = DEFAULT_TASK_LIMIT,
-    ):
+    ) -> None:
         """
         Args:
             configuration: MapRoulette API credentials/host.
@@ -137,7 +139,7 @@ class MapRouletteClient:
         self.__user_api: Any = None
 
     @property
-    def _project_api(self):
+    def _project_api(self) -> Any:
         if self.__project_api is None:
             self.__project_api = _retrying_client(
                 maproulette.Project, self._configuration
@@ -145,11 +147,11 @@ class MapRouletteClient:
         return self.__project_api
 
     @_project_api.setter
-    def _project_api(self, value):
+    def _project_api(self, value: Any) -> None:
         self.__project_api = value
 
     @property
-    def _challenge_api(self):
+    def _challenge_api(self) -> Any:
         if self.__challenge_api is None:
             self.__challenge_api = _retrying_client(
                 maproulette.Challenge, self._configuration
@@ -157,26 +159,26 @@ class MapRouletteClient:
         return self.__challenge_api
 
     @_challenge_api.setter
-    def _challenge_api(self, value):
+    def _challenge_api(self, value: Any) -> None:
         self.__challenge_api = value
 
     @property
-    def _user_api(self):
+    def _user_api(self) -> Any:
         if self.__user_api is None:
             self.__user_api = _retrying_client(maproulette.User, self._configuration)
         return self.__user_api
 
     @_user_api.setter
-    def _user_api(self, value):
+    def _user_api(self, value: Any) -> None:
         self.__user_api = value
 
-    def _remote_geojson_url(self, location: dict) -> str:
+    def _remote_geojson_url(self, location: dict[str, Any]) -> str:
         return (
             f"https://{self.output_bucket}.s3.us-west-2.amazonaws.com/maproulette/"
             f"{self.simple_name}/{simplified(location['name'])}.json"
         )
 
-    def _challenge_name(self, location: dict) -> str:
+    def _challenge_name(self, location: dict[str, Any]) -> str:
         return f"{location['name']} - {self.name}"
 
     # ── Project + admins ────────────────────────────────────────────────────
@@ -199,10 +201,10 @@ class MapRouletteClient:
                 project_id=project["data"]["id"],
                 data={"description": self.description},
             )
-        return project["data"]["id"]
+        return int(project["data"]["id"])
 
     @staticmethod
-    def _get_project_manager_ids(user_api, project_id: int) -> set[int]:
+    def _get_project_manager_ids(user_api: Any, project_id: int) -> set[int]:
         """Return the MapRoulette user IDs already managing the project.
 
         The python client has no wrapper for this, so we hit the raw endpoint:
@@ -243,7 +245,7 @@ class MapRouletteClient:
 
     # ── Challenges ───────────────────────────────────────────────────────────
 
-    def _upsert_challenge(self, project_id: int, location: dict) -> None:
+    def _upsert_challenge(self, project_id: int, location: dict[str, Any]) -> None:
         challenge_name = self._challenge_name(location)
         challenge_data = maproulette.ChallengeModel(
             name=challenge_name,
@@ -291,7 +293,7 @@ class MapRouletteClient:
             self._upsert_challenge(project_id, location)
         return project_id
 
-    def rebuild_challenge(self, location: dict, purge: bool = True) -> None:
+    def rebuild_challenge(self, location: dict[str, Any], purge: bool = True) -> None:
         """Rebuild a single challenge's tasks from its ``remote_geojson``.
 
         Args:

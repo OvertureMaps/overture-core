@@ -16,6 +16,7 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
+    "Typing :: Typed",
 ]
 dependencies = [
     # overture_spark.test_area takes the test_area contract from
@@ -67,6 +68,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["overture_spark"]
+
+[tool.setuptools.package-data]
+"overture_spark" = ["py.typed"]
 
 [tool.setuptools_scm]
 root = "../.."

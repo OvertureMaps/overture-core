@@ -96,7 +96,7 @@ class TestValidation:
             BundleRegistry([Bundle])
 
     @pytest.mark.parametrize("root", ["theme_stage", "theme_assemble"])
-    def test_rejects_name_collisions(self, root):
+    def test_rejects_name_collisions(self, root: str):
         class Other(Bundle):
             BUNDLE_TYPE = "other"
             ROOT_PATH = root

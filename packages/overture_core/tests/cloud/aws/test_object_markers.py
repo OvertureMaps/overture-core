@@ -158,7 +158,7 @@ class TestConsoleUrl:
         assert console_url("s3://bucket/", region="us-west-2").endswith("&prefix=")
 
 
-def _parquet_bytes(rows: list[dict]) -> bytes:
+def _parquet_bytes(rows: list[dict[str, object]]) -> bytes:
     pyarrow = pytest.importorskip("pyarrow")
     import pyarrow.parquet as pq
 
