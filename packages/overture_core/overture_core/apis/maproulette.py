@@ -51,7 +51,7 @@ from maproulette.api.errors import (
 from maproulette.api.maproulette_server import MapRouletteServer
 from requests.adapters import HTTPAdapter
 from shapely import make_valid, wkb
-from shapely.geometry import mapping, shape
+from shapely.geometry import GeometryCollection, mapping, shape
 from shapely.geometry.base import BaseGeometry
 from urllib3.util.retry import Retry
 
@@ -499,6 +499,7 @@ _UPLOAD_TIMEOUT = (30, 15 * 60)
 _SIMPLIFY_TOLERANCE = 0.00005
 _OSM_KEY_TYPES = {"n": "node", "w": "way", "r": "relation"}
 _SHORT_OSM_KEY = re.compile(r"^([nwr])(\d+)(@.*)?$", re.IGNORECASE)
+_OSM_TASK_KEY = re.compile(r"((?:node|way|relation)/[1-9][0-9]*)(?:@[^/]+)?")
 # MapRoulette reserves "maproulette", and sets "@id" from an OSM task's id, rejecting
 # any other value. Tags and context can carry either.
 _RESERVED_PROPERTIES = frozenset({"maproulette", "@id"})
@@ -526,11 +527,12 @@ def to_v3_tasks(
     v3 rejects a whole upload over one bad task, so tasks are repaired or
     shrunk to fit its rules. Any that still break them are skipped with a
     warning: those with no geometry, coordinates outside longitude -180 to 180
-    or latitude -90 to 90, an invalid id, or properties that are too large or
-    contain U+0000. The reserved ``maproulette`` and ``@id`` properties are
-    dropped. An empty ``identifier`` falls back to ``osmIdentifier``. Features
-    arrive sorted by severity, so keeping the first task for each id keeps the
-    most severe violation.
+    or latitude -90 to 90, an invalid id, or properties that are too large,
+    contain U+0000, or contain numbers outside MapRoulette's range. The reserved
+    ``maproulette`` and ``@id`` properties are dropped. Geometry collections
+    are flattened and empty members removed. An empty ``identifier`` falls back
+    to ``osmIdentifier``. Features arrive sorted by severity, so keeping the
+    first task for each id keeps the most severe violation.
 
     Raises:
         ValueError: A feature has no string ``identifier`` or ``osmIdentifier``.
@@ -558,14 +560,25 @@ def to_v3_tasks(
             for name, value in properties.items()
             if name not in _RESERVED_PROPERTIES
         }
-        serialized = ndjson_line(properties)
+        osm_key = _OSM_TASK_KEY.fullmatch(key)
+        serialized = ndjson_line(
+            {**properties, "@id": osm_key.group(1)} if osm_key else properties
+        )
         # MapRoulette stores properties as Postgres jsonb, which can't hold U+0000.
         if "\\u0000" in serialized:
             logger.warning(
                 "Skipping task %s: its properties contain the character U+0000", key
             )
             continue
-        properties_bytes = _properties_bytes(serialized, key)
+        try:
+            properties_bytes = _properties_bytes(serialized)
+        except OverflowError:
+            logger.warning(
+                "Skipping task %s: its properties contain a number outside "
+                "MapRoulette's range",
+                key,
+            )
+            continue
         if properties_bytes > MAX_PROPERTIES_BYTES:
             logger.warning(
                 "Skipping task %s: its properties are %d bytes, over MapRoulette's "
@@ -576,9 +589,7 @@ def to_v3_tasks(
             )
             continue
         geometry = feature.get("geometry")
-        geometry = None if geometry is None else shape(geometry)
-        if geometry is not None and not geometry.is_valid:
-            geometry = make_valid(geometry)
+        geometry = None if geometry is None else _normalize_geometry(shape(geometry))
         if geometry is None or geometry.is_empty:
             logger.warning("Skipping task %s: it has no geometry", key)
             continue
@@ -617,12 +628,95 @@ def _key_problem(key: str) -> str | None:
     return None
 
 
-def _properties_bytes(serialized: str, key: str) -> int:
-    # MapRoulette adds "@id": "<element>" to an OSM task's properties before
-    # measuring them. The element (way/123) is a prefix of the key, so counting
-    # the whole key leaves a little headroom.
-    size = len(serialized.encode("utf-8"))
-    return size + len(',"@id":""') + len(key.encode("utf-8"))
+def _properties_bytes(serialized: str) -> int:
+    # Parsing collapses any duplicate JSON object keys, as MapRoulette does.
+    properties = json.loads(serialized)
+    if not isinstance(properties, dict):
+        raise TypeError("Serialized properties must be an object")
+    serialized = ndjson_line(properties)
+    numeric_difference = 0
+
+    def count_number(number: str) -> int:
+        nonlocal numeric_difference
+        numeric_difference += _serde_json_number_bytes(number) - len(number)
+        return 0
+
+    json.loads(serialized, parse_int=count_number, parse_float=count_number)
+    return len(serialized.encode("utf-8")) + numeric_difference
+
+
+def _serde_json_number_bytes(number: str) -> int:
+    # MapRoulette uses serde_json's default parser, which converts a u64
+    # significand and decimal exponent to f64:
+    # https://github.com/serde-rs/json/blob/v1.0.154/src/de.rs#L462-L673
+    if "." not in number and "e" not in number.lower():
+        integer = int(number)
+        if -(2**63) <= integer <= 2**64 - 1:
+            return len(number)
+
+    negative = number.startswith("-")
+    mantissa, _, exponent_part = number.lstrip("-").lower().partition("e")
+    integer_part, _, decimal_part = mantissa.partition(".")
+    exponent = int(exponent_part or 0)
+    significand = 0
+    for index, digit in enumerate(integer_part):
+        candidate = significand * 10 + int(digit)
+        if candidate > 2**64 - 1:
+            exponent += len(integer_part) - index
+            break
+        significand = candidate
+    else:
+        for digit in decimal_part:
+            candidate = significand * 10 + int(digit)
+            if candidate > 2**64 - 1:
+                break
+            significand = candidate
+            exponent -= 1
+
+    value = float(significand)
+    while exponent < -308 and value:
+        value /= 1e308
+        exponent += 308
+    if exponent > 308:
+        raise OverflowError("JSON number is outside MapRoulette's range")
+    if exponent >= 0:
+        value *= float(f"1e{exponent}")
+    elif value:
+        value /= float(f"1e{-exponent}")
+    if not math.isfinite(value):
+        raise OverflowError("JSON number is outside MapRoulette's range")
+    if negative:
+        value = -value
+
+    formatted = repr(value)
+    if "e" not in formatted:
+        return len(formatted)
+    mantissa, exponent_part = formatted.split("e")
+    exponent = int(exponent_part)
+    # serde_json uses fixed notation for 1e-5 and doesn't zero-pad exponents.
+    if exponent == -5:
+        return 6 + len(mantissa.lstrip("-").replace(".", "")) + int(negative)
+    return len(mantissa) + 2 + len(str(abs(exponent)))
+
+
+def _normalize_geometry(geometry: BaseGeometry) -> BaseGeometry:
+    if not geometry.is_valid:
+        repaired = make_valid(geometry)
+        if not isinstance(repaired, BaseGeometry):
+            raise TypeError("Geometry repair did not return a geometry")
+        geometry = repaired
+    if isinstance(geometry, GeometryCollection):
+        parts: list[BaseGeometry] = []
+        for part in geometry.geoms:
+            part = _normalize_geometry(part)
+            if part.is_empty:
+                continue
+            if isinstance(part, GeometryCollection):
+                parts.extend(part.geoms)
+            else:
+                parts.append(part)
+        return GeometryCollection(parts)
+    return geometry
 
 
 def _line_bytes(task: Mapping[str, object]) -> int:
@@ -637,14 +731,12 @@ def _fit_line(
         if tolerance > 1:
             # Points along one meridian or parallel have a zero-width envelope,
             # which is an invalid polygon.
-            envelope = geometry.envelope
-            if not envelope.is_valid:
-                envelope = make_valid(envelope)
+            envelope = _normalize_geometry(geometry.envelope)
             task["geometry"] = mapping(envelope)
             return task if _line_bytes(task) <= max_line_bytes else None
-        smaller = geometry.simplify(tolerance, preserve_topology=True)
-        if not smaller.is_valid:
-            smaller = make_valid(smaller)
+        smaller = _normalize_geometry(
+            geometry.simplify(tolerance, preserve_topology=True)
+        )
         task["geometry"] = mapping(smaller)
         tolerance *= 4
     return task

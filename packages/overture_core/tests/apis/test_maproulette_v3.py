@@ -8,7 +8,14 @@ from unittest import mock
 import pytest
 import requests
 from requests.adapters import HTTPAdapter
-from shapely.geometry import MultiPoint, Point, mapping, shape
+from shapely.geometry import (
+    GeometryCollection,
+    MultiPoint,
+    Point,
+    Polygon,
+    mapping,
+    shape,
+)
 
 from overture_core.apis import maproulette
 from overture_core.apis.maproulette import (
@@ -73,6 +80,37 @@ def test_to_v3_tasks_builds_valid_unique_tasks() -> None:
     assert all("priority" not in task for task in tasks)
     assert shape(tasks[0]["geometry"]).is_valid
     assert shape(tasks[0]["geometry"]).geom_type == "MultiPolygon"
+
+
+def test_to_v3_tasks_flattens_collections_created_by_repair() -> None:
+    # The dangling line makes repair produce a nested collection.
+    polygon = Polygon([(0, 0), (2, 0), (2, 2), (0, 2), (0, 0), (1, 1), (0, 0)])
+    geometry = GeometryCollection([Point(4, 4), polygon])
+
+    (task,) = to_v3_tasks([_feature("w1@1", mapping(geometry))])
+
+    repaired = shape(task["geometry"])
+    assert isinstance(repaired, GeometryCollection)
+    assert repaired.is_valid
+    assert {part.geom_type for part in repaired.geoms} == {
+        "Point",
+        "Polygon",
+        "LineString",
+    }
+
+
+def test_to_v3_tasks_removes_empty_collection_members() -> None:
+    geometry = GeometryCollection(
+        [Point(1, 2), GeometryCollection([Point(3, 4), Point()]), Polygon()]
+    )
+
+    (task,) = to_v3_tasks([_feature("w1@1", mapping(geometry))])
+
+    repaired = shape(task["geometry"])
+    assert isinstance(repaired, GeometryCollection)
+    assert [part.geom_type for part in repaired.geoms] == ["Point", "Point"]
+    assert repaired.covers(Point(1, 2))
+    assert repaired.covers(Point(3, 4))
 
 
 @pytest.mark.parametrize(
@@ -140,6 +178,85 @@ def test_to_v3_tasks_skips_oversized_properties(
     assert "Skipping task way/1@1: its properties are" in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("identifier", "osm_element"),
+    [
+        ("w123@2026-12-05 13:15:00", "way/123"),
+        ("way/123", "way/123"),
+        ("custom", None),
+        ("way/0123", None),
+        ("way/123@", None),
+        ("way/123@version/path", None),
+    ],
+)
+@pytest.mark.parametrize("extra_bytes", [0, 1])
+def test_to_v3_tasks_measures_server_properties(
+    identifier: str, osm_element: str | None, extra_bytes: int
+) -> None:
+    server_properties: dict[str, object] = {
+        "identifier": identifier,
+        "osmIdentifier": "w1",
+        "description": "é",
+    }
+    if osm_element is not None:
+        server_properties["@id"] = osm_element
+    padding = MAX_PROPERTIES_BYTES - len(ndjson_line(server_properties).encode("utf-8"))
+
+    tasks = to_v3_tasks(
+        [_feature(identifier, description="é" + "x" * (padding + extra_bytes))]
+    )
+
+    assert len(tasks) == (1 if extra_bytes == 0 else 0)
+
+
+@pytest.mark.parametrize(
+    ("value", "server_number"),
+    [
+        # MapRoulette re-serializes numbers with serde_json.
+        (1e-5, "0.00001"),
+        (-1e-5, "-0.00001"),
+        (1e-7, "1e-7"),
+        (5e-324, "5e-324"),
+        (0.40906863274554556, "0.4090686327455456"),
+        (-9223372036854775809, "-9.223372036854776e+18"),
+        (18446744073709551616, "1.8446744073709552e+19"),
+    ],
+)
+@pytest.mark.parametrize("extra_bytes", [0, 1])
+def test_to_v3_tasks_measures_server_numeric_properties(
+    value: int | float, server_number: str, extra_bytes: int
+) -> None:
+    context = {"number": value, "text": '1e-05 "42"'}
+    server_properties = {
+        "identifier": "w123@1",
+        "osmIdentifier": "w1",
+        "context": context,
+        "description": "",
+        "@id": "way/123",
+    }
+    serialized = ndjson_line(server_properties)
+    python_number = json.dumps(value)
+    serialized = serialized.replace(
+        f'"number":{python_number}', f'"number":{server_number}'
+    )
+    padding = MAX_PROPERTIES_BYTES - len(serialized.encode("utf-8"))
+
+    tasks = to_v3_tasks(
+        [_feature("w123@1", context=context, description="x" * (padding + extra_bytes))]
+    )
+
+    assert len(tasks) == (1 if extra_bytes == 0 else 0)
+
+
+def test_to_v3_tasks_skips_out_of_range_numbers(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    tasks = to_v3_tasks([_feature("w1@1", number=10**309)])
+
+    assert tasks == []
+    assert "its properties contain a number outside MapRoulette's range" in caplog.text
+
+
 def test_to_v3_tasks_drops_reserved_properties() -> None:
     feature = _feature("w1@1", name="x", maproulette={"a": 1}, **{"@id": "way/2"})
 
@@ -158,6 +275,15 @@ def test_to_v3_tasks_drops_reserved_properties() -> None:
         None,
         {"type": "Point", "coordinates": []},
         {"type": "GeometryCollection", "geometries": []},
+        {
+            "type": "GeometryCollection",
+            "geometries": [
+                {
+                    "type": "GeometryCollection",
+                    "geometries": [{"type": "Point", "coordinates": []}],
+                }
+            ],
+        },
     ],
 )
 def test_to_v3_tasks_skips_features_without_geometry(
