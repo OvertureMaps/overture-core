@@ -105,7 +105,7 @@ class SparkSedonaJob(ABC):
 
     def __init__(self) -> None:
         self.spark_platform: SparkPlatform | None = None
-        self.spark: SparkSession = None  # ty: ignore[invalid-assignment]  # set by init_spark_for_platform
+        self.spark: SparkSession | None = None
         self.start: float = 0.0
         self.result: JobResult = self.get_result()
         self.sql: SQLContext | None = None
@@ -167,6 +167,10 @@ class SparkSedonaJob(ABC):
 
     def check_output_writable(self, output_path: str) -> None:
         """Verify that the output path is writable before starting processing."""
+        if self.spark is None:
+            raise RuntimeError(
+                "Spark session is not initialized; call init_spark_for_platform() first"
+            )
         output_path = output_path.replace("s3://", "s3a://")
         self.log(f"Checking output path is writable: {output_path}")
         jvm = cast("Any", self.spark._jvm)
@@ -271,9 +275,9 @@ class SparkSedonaJob(ABC):
     def get_param(
         self,
         param_name: str,
-        default_value: str | None = None,
+        default_value: Any = None,
         is_required: bool = True,
-    ) -> str | None:
+    ) -> Any:
         """Return the param, or default_value when it is unset (see is_unset).
 
         Raises MissingParameterError when a required param and its default
@@ -290,7 +294,7 @@ class SparkSedonaJob(ABC):
 
         if isinstance(value, str):
             value = value.strip().replace("s3://", "s3a://")
-        return cast("str | None", value)
+        return value
 
     def get_bool_param(self, param_name: str, default_value: bool) -> bool:
         """Read a "true"/"false" param in any case; raise ValueError on
@@ -320,7 +324,7 @@ class SparkSedonaJob(ABC):
         if test_area is None:
             test_area = ""
         validate_area(test_area)  # fail fast on a malformed area
-        return test_area
+        return str(test_area)
 
     def apply_test_area_filter(
         self,
