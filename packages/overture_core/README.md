@@ -60,7 +60,7 @@ covers it; only add a new row/module when nothing existing fits.
 | `data` | Describing a data location and its sync configuration, independent of the mechanism used to move it. |
 | `docs` | Automating docs-repo updates for a release, via a GitHub App. |
 | `artifacts` | The base for files derived from a bundle's `metadata.json`, and a registry that other packages add their artifacts to. This package registers none. |
-| `bundle` | The lifecycle and S3 layout for pipeline-managed bundles: data, metadata and a `success` marker under Hive-style partitions, plus the tooling around them (status, registry, retention, diffs, publication records). Storage is a pluggable `BundleStore`. The caller supplies bucket/namespace choices, the metadata writer, and any provenance. |
+| `bundle` | The lifecycle and S3 layout for pipeline-managed bundles: data, metadata and a `success` marker under Hive-style partitions, plus the tooling around them (status, registry, retention, diffs, freshness, publication records). Storage is a pluggable `BundleStore`. The caller supplies bucket/namespace choices, the metadata writer, and any provenance. |
 
 ## Jobs
 

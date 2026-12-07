@@ -27,7 +27,11 @@ from overture_core.bundle.components import (
     VALIDATION,
     ComponentKind,
 )
-from overture_core.bundle.partitions import _compose_root, _resolve_partitions
+from overture_core.bundle.partitions import (
+    ProviderResourceIndex,
+    _compose_root,
+    _resolve_partitions,
+)
 from overture_core.bundle.store import BundleStore
 from overture_core.cloud.aws.object import parse_s3_uri
 
@@ -165,6 +169,78 @@ class SourceRawBundle(_ProviderResourceBundle):
 
     BUNDLE_TYPE = "source_raw"
     ROOT_PATH = "datasets"
+
+    @classmethod
+    def index(
+        cls,
+        bucket: str,
+        namespace: str = "",
+        root_path: str | None = None,
+        *,
+        store: BundleStore | None = None,
+        required_markers: tuple[str, ...] = ("success",),
+    ) -> ProviderResourceIndex:
+        """Build a reusable case-insensitive index of raw bundles in *bucket*."""
+        effective_root = cls.ROOT_PATH if root_path is None else root_path
+        return ProviderResourceIndex(
+            bucket=bucket,
+            root_path=_compose_root(effective_root, namespace),
+            store=store,
+            required_markers=required_markers,
+        )
+
+    @classmethod
+    def latest_version_earliest_run(
+        cls,
+        provider: str,
+        resource: str,
+        bucket: str,
+        namespace: str = "",
+        root_path: str | None = None,
+        *,
+        store: BundleStore | None = None,
+        index: ProviderResourceIndex | None = None,
+        required_markers: tuple[str, ...] | None = None,
+    ) -> Self | None:
+        """Return the earliest successful run of the newest successful version, or ``None``.
+
+        Matches ``provider`` and ``resource`` case-insensitively across variants
+        and sorts versions naturally. *required_markers* defaults to
+        ``("success",)``. Pass *index* (from `SourceRawBundle.index`) instead of
+        *store* and *required_markers* to share cached directory listings
+        across lookups; the result carries the index's store and the lookup
+        uses its markers.
+        """
+        effective_root = cls.ROOT_PATH if root_path is None else root_path
+        if index is None:
+            index = cls.index(
+                bucket,
+                namespace,
+                effective_root,
+                store=store,
+                required_markers=(
+                    ("success",) if required_markers is None else required_markers
+                ),
+            )
+        elif store is not None or required_markers is not None:
+            raise ValueError("Pass store and required_markers, or index, not both")
+        else:
+            index.check_target(bucket, _compose_root(effective_root, namespace))
+
+        match = index.latest_version_earliest_run(provider, resource)
+        if match is None:
+            return None
+        resolved_provider, resolved_resource, version, run = match
+        bundle = cls(
+            provider=resolved_provider,
+            resource=resolved_resource,
+            bucket=bucket,
+            version=version,
+            run=run,
+            namespace=namespace,
+            root_path=effective_root,
+        )
+        return _with_store(bundle, index.store)
 
 
 class SourceIngestBundle(_MetricsBundle, _ProviderResourceBundle):

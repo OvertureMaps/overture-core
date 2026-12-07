@@ -114,7 +114,11 @@ from overture_core.bundle.metadata import (
     Provenance,
     ProvenanceResolver,
 )
-from overture_core.bundle.partitions import PartitionResolutionError
+from overture_core.bundle.partitions import (
+    PartitionResolutionError,
+    ProviderResourceIndex,
+    parse_partition_date,
+)
 from overture_core.bundle.partitions import _natural_key as _natural_key
 from overture_core.bundle.partitions import _resolve_partitions as _resolve_partitions
 from overture_core.bundle.status import BundleStatus, BundleStatusReport
@@ -135,6 +139,7 @@ __all__ = [
     "PartitionResolutionError",
     "Provenance",
     "ProvenanceResolver",
+    "ProviderResourceIndex",
     "ReleaseCandidateBundle",
     "S3BundleStore",
     "ScratchBundle",
@@ -143,4 +148,5 @@ __all__ = [
     "TableDropper",
     "ThemeAssembleBundle",
     "ThemePromoteBundle",
+    "parse_partition_date",
 ]
