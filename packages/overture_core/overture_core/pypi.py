@@ -18,7 +18,7 @@ from overture_core.urls import mask_url_credentials
 
 
 class HttpDownloader:
-    def __init__(self, output_dir: str):
+    def __init__(self, output_dir: str) -> None:
         self.output_dir = output_dir
         os.makedirs(output_dir, exist_ok=True)
 
@@ -37,7 +37,7 @@ class HttpDownloader:
 
 
 class PyPiDownloader:
-    def __init__(self, pypi_client: CodeArtifactPyPiClient, output_dir: str):
+    def __init__(self, pypi_client: CodeArtifactPyPiClient, output_dir: str) -> None:
         self.client = pypi_client
         self.output_dir = output_dir
         os.makedirs(output_dir, exist_ok=True)

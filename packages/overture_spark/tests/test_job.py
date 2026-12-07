@@ -28,6 +28,7 @@ class TestInvalidJob(unittest.TestCase):
         class JobTest(SparkSedonaJob):
             @override
             def execute_job(self):
+                assert self.spark is not None
                 self.spark.sql("SELECT ST_NotExistingSedonaFunction(1, 1)").show()
 
         result = JobTest().run()
@@ -46,6 +47,7 @@ class TestRealSedonaJob(unittest.TestCase):
         class JobTest(SparkSedonaJob):
             @override
             def execute_job(self):
+                assert self.spark is not None
                 self.spark.sql("SELECT ST_Point(1, 2)").show()
 
         result = JobTest().run()
@@ -70,6 +72,7 @@ class TestRealSedonaJob(unittest.TestCase):
                 ]
 
                 columns = ["id", "geometry"]
+                assert self.spark is not None
                 df = self.spark.createDataFrame(data, columns)
                 df.show()
 
@@ -132,7 +135,7 @@ class TestJobParameters(unittest.TestCase):
         class JobTest(JobBaseMockSpark):
             @override
             def execute_job(self):
-                self.get_param("provided", default_value=123)  # ty: ignore[invalid-argument-type]
+                self.get_param("provided", default_value=123)
 
         result = JobTest().run({"provided": 456})
         self.assertTrue(result.isSuccess, msg="\n".join(result.exception_traceback))
@@ -448,6 +451,15 @@ class TestCheckOutputWritable(unittest.TestCase):
         with self.assertRaises(PermissionError):
             job.check_output_writable("s3://bucket/prefix")
         fs.delete.assert_called_once()
+
+    def testRaisesRuntimeErrorWhenSparkUninitialized(self):
+        class _UninitializedJob(SparkSedonaJob):
+            @override
+            def execute_job(self):
+                pass
+
+        with self.assertRaises(RuntimeError):
+            _UninitializedJob().check_output_writable("s3://bucket/prefix")
 
 
 @pytest.mark.spark

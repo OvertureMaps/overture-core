@@ -7,6 +7,7 @@ in the ``Overture Transportation`` family, which are the defaults here.
 
 import logging
 from dataclasses import dataclass
+from typing import Any
 
 import requests
 
@@ -31,14 +32,27 @@ class McapiRelease:
     yyww: str
 
 
+def _parse_id(raw: object) -> int | None:
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, str):
+        try:
+            return int(raw)
+        except ValueError:
+            return None
+    return None
+
+
 class McapiClient:
     """Thin authenticated wrapper over the MCAPI release endpoints."""
 
-    def __init__(self, api_key: str, base_url: str = MCAPI_BASE_URL):
+    def __init__(self, api_key: str, base_url: str = MCAPI_BASE_URL) -> None:
         self._base_url = base_url.rstrip("/")
         self._headers = {"Authorization": api_key}
 
-    def _get(self, path: str, **params) -> list[dict]:
+    def _get(self, path: str, **params: str) -> list[dict[str, Any]]:
         response = requests.get(
             f"{self._base_url}{path}",
             headers=self._headers,
@@ -50,15 +64,15 @@ class McapiClient:
 
     def find_family_id(self, name: str) -> int | None:
         families = self._get("/families", filter=f"name eq '{name}'")
-        return families[0]["id"] if families else None
+        return _parse_id(families[0].get("id")) if families else None
 
     def find_product_id(self, family_id: int, name: str) -> int | None:
         products = self._get(
             f"/families/{family_id}/products", filter=f"name eq '{name}'"
         )
-        return products[0]["id"] if products else None
+        return _parse_id(products[0].get("id")) if products else None
 
-    def list_released(self, product_id: int) -> list[dict]:
+    def list_released(self, product_id: int) -> list[dict[str, Any]]:
         """Return the product's releases in ``released`` state, newest ``dueDate`` first."""
         releases = [
             r
@@ -101,13 +115,12 @@ class McapiClient:
         if len(yyww) != 4 or not yyww.isdigit():
             logger.warning("MCAPI: invalid YYWW in version %r", version)
             return None
-        release_id = latest.get("id")
-        try:
-            release_id = int(release_id)  # ty: ignore[invalid-argument-type]
-        except (TypeError, ValueError):
+        raw_release_id = latest.get("id")
+        release_id = _parse_id(raw_release_id)
+        if release_id is None:
             logger.warning(
                 "MCAPI: missing or non-numeric release id %r for version %r",
-                release_id,
+                raw_release_id,
                 version,
             )
             return None

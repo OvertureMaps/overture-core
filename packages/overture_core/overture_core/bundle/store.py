@@ -127,7 +127,7 @@ class S3BundleStore:
         """The boto3 S3 client, created on first access."""
         if self._client is None:
             with self._lock:
-                if self._client is None:
+                if self._client is None:  # ty: ignore[redundant-condition-strict]  # double-checked locking
                     self._client = boto3.client("s3")
         return self._client
 

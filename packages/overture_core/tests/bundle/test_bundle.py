@@ -69,8 +69,8 @@ class RecordingMetadata:
     name: str = ""
 
     def __init__(self) -> None:
-        self.calls: list[tuple] = []
-        self.section: dict = {"inputs": []}
+        self.calls: list[tuple[Any, ...]] = []
+        self.section: dict[str, Any] = {"inputs": []}
 
     def init(self, input_paths=None, capture_variables=True):
         self.calls.append(("init", input_paths, capture_variables))
@@ -95,7 +95,7 @@ class RecordingDropper:
     """`TableDropper` that records calls and returns a fixed table list."""
 
     def __init__(self, tables=("db.tbl",), fail: bool = False) -> None:
-        self.calls: list[dict] = []
+        self.calls: list[dict[str, Any]] = []
         self.tables = list(tables)
         self.fail = fail
 
@@ -121,11 +121,11 @@ class StoreMetadata:
         self.key = f"{bundle.base_prefix}/metadata.json"
         self.dag_id = dag_id
 
-    def _read(self) -> dict:
+    def _read(self) -> dict[str, Any]:
         body = self.store.read(self.bucket, self.key)
         return json.loads(body) if body is not None else {}
 
-    def _update(self, updates: dict) -> None:
+    def _update(self, updates: dict[str, Any]) -> None:
         document = self._read()
         document.setdefault(self.dag_id, {}).update(updates)
         self.store.write(self.bucket, self.key, json.dumps(document).encode())
@@ -1701,7 +1701,7 @@ class TestResolvePartitionsEdgeCases:
             "bkt",
             "root",
             ["version"],
-            {"version": 2643},  # ty: ignore[invalid-argument-type]
+            {"version": 2643},
             store=store,
         ) == {"version": "2643"}
 

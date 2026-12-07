@@ -475,7 +475,10 @@ class ModelBundle(Bundle):
     def read_pointer(self) -> str | None:
         """Return the run the model pointer names, or ``None`` without a pointer."""
         body = self._open_store().read(*parse_s3_uri(self.pointer_uri))
-        return json.loads(body)["run"] if body else None
+        if not body:
+            return None
+        run = json.loads(body)["run"]
+        return str(run) if run is not None else None
 
     def write_pointer(self) -> None:
         """Point the model at this bundle's run."""
