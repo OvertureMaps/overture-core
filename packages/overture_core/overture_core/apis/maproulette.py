@@ -34,6 +34,7 @@ import json
 import logging
 import math
 import re
+import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from string import Template
 from typing import Any, TypeVar
@@ -94,6 +95,11 @@ def _retrying_client(
     return client
 
 
+class _UploadRetry(Retry):
+    # Retry also replays 413 and 429 responses that carry a Retry-After header.
+    RETRY_AFTER_STATUS_CODES = frozenset({503})
+
+
 def _retrying_session(base_url: str) -> requests.Session:
     """A session that retries an upload when MapRoulette returns 503.
 
@@ -102,7 +108,7 @@ def _retrying_session(base_url: str) -> requests.Session:
     nothing. A 504, 524 or read timeout can arrive while MapRoulette is still
     applying the upload, so those aren't retried.
     """
-    retry = Retry(
+    retry = _UploadRetry(
         total=5,
         read=0,
         backoff_factor=10,
@@ -479,6 +485,15 @@ MAX_LINE_BYTES = 2 * 1024 * 1024
 MAX_PROPERTIES_BYTES = 64 * 1024
 """MapRoulette rejects an upload with a task whose serialized properties exceed this."""
 
+MAX_KEY_CHARS = 255
+"""MapRoulette rejects an upload with a task id longer than this many characters."""
+
+MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+"""MapRoulette rejects an upload whose uncompressed body is larger than this."""
+
+MAX_UPLOAD_TASKS = 100_000
+"""MapRoulette rejects an upload with more tasks than this."""
+
 # MapRoulette gives itself 10 minutes to receive an upload's body, then applies it.
 _UPLOAD_TIMEOUT = (30, 15 * 60)
 _SIMPLIFY_TOLERANCE = 0.00005
@@ -509,10 +524,13 @@ def to_v3_tasks(
     """Convert `MapRouletteClient.build_feature_collection` features into v3 tasks.
 
     v3 rejects a whole upload over one bad task, so tasks are repaired or
-    shrunk to fit its rules, and any that still don't fit or have no geometry
-    are skipped with a warning. The reserved ``maproulette`` and ``@id``
-    properties are dropped. Features arrive sorted by severity, so keeping the
-    first task for each id keeps the most severe violation.
+    shrunk to fit its rules. Any that still break them are skipped with a
+    warning: those with no geometry, coordinates outside longitude -180 to 180
+    or latitude -90 to 90, an invalid id, or properties that are too large or
+    contain U+0000. The reserved ``maproulette`` and ``@id`` properties are
+    dropped. An empty ``identifier`` falls back to ``osmIdentifier``. Features
+    arrive sorted by severity, so keeping the first task for each id keeps the
+    most severe violation.
 
     Raises:
         ValueError: A feature has no string ``identifier`` or ``osmIdentifier``.
@@ -524,11 +542,15 @@ def to_v3_tasks(
         if not isinstance(properties, dict):
             raise ValueError(f"feature properties must be an object: {properties!r}")
         identifier = properties.get("identifier")
-        if not isinstance(identifier, str):
+        if not isinstance(identifier, str) or not identifier:
             identifier = properties.get("osmIdentifier")
         if not isinstance(identifier, str):
             raise ValueError(f"feature has no identifier: {properties!r}")
         key = task_key(identifier)
+        key_problem = _key_problem(key)
+        if key_problem is not None:
+            logger.warning("Skipping task %r: its id %s", key, key_problem)
+            continue
         if key.lower() in seen:
             continue
         properties = {
@@ -536,7 +558,14 @@ def to_v3_tasks(
             for name, value in properties.items()
             if name not in _RESERVED_PROPERTIES
         }
-        properties_bytes = _properties_bytes(properties, key)
+        serialized = ndjson_line(properties)
+        # MapRoulette stores properties as Postgres jsonb, which can't hold U+0000.
+        if "\\u0000" in serialized:
+            logger.warning(
+                "Skipping task %s: its properties contain the character U+0000", key
+            )
+            continue
+        properties_bytes = _properties_bytes(serialized, key)
         if properties_bytes > MAX_PROPERTIES_BYTES:
             logger.warning(
                 "Skipping task %s: its properties are %d bytes, over MapRoulette's "
@@ -552,6 +581,14 @@ def to_v3_tasks(
             geometry = make_valid(geometry)
         if geometry is None or geometry.is_empty:
             logger.warning("Skipping task %s: it has no geometry", key)
+            continue
+        min_x, min_y, max_x, max_y = geometry.bounds
+        if not (-180 <= min_x and max_x <= 180 and -90 <= min_y and max_y <= 90):
+            logger.warning(
+                "Skipping task %s: its coordinates are outside longitude -180 to 180 "
+                "or latitude -90 to 90",
+                key,
+            )
             continue
         task: dict[str, object] = {
             "type": "Feature",
@@ -572,11 +609,19 @@ def to_v3_tasks(
     return tasks
 
 
-def _properties_bytes(properties: Mapping[str, object], key: str) -> int:
+def _key_problem(key: str) -> str | None:
+    if not 1 <= len(key) <= MAX_KEY_CHARS:
+        return f"must be 1 to {MAX_KEY_CHARS} characters"
+    if any(unicodedata.category(char) == "Cc" for char in key):
+        return "must not contain control characters"
+    return None
+
+
+def _properties_bytes(serialized: str, key: str) -> int:
     # MapRoulette adds "@id": "<element>" to an OSM task's properties before
     # measuring them. The element (way/123) is a prefix of the key, so counting
     # the whole key leaves a little headroom.
-    size = len(ndjson_line(properties).encode("utf-8"))
+    size = len(serialized.encode("utf-8"))
     return size + len(',"@id":""') + len(key.encode("utf-8"))
 
 
@@ -662,16 +707,40 @@ class MapRouletteTaskUploader:
     ) -> dict[str, object]:
         """Replace the challenge's tasks with ``tasks`` (see `to_v3_tasks`).
 
+        ``tasks`` is the challenge's complete task set, matched to its tasks by
+        id, ignoring case. MapRoulette creates tasks for new ids, rewrites
+        tasks whose definitions changed, reopens closed ones and closes open
+        tasks whose ids are absent, so an empty ``tasks`` closes every open
+        task. Statuses set by mappers, such as fixed, are kept. The upload is
+        applied in one transaction: one invalid task rejects all of it.
+
+        New tasks get the challenge's default priority. MapRoulette doesn't
+        apply the challenge's priority rules or change an existing task's
+        priority.
+
         Returns:
             MapRoulette's upload summary.
 
         Raises:
+            ValueError: ``tasks`` is over MapRoulette's task count or size limit.
             requests.HTTPError: MapRoulette rejected the upload.
         """
-        body = "".join(ndjson_line(task) + "\n" for task in tasks)
+        lines = [ndjson_line(task) + "\n" for task in tasks]
+        action = f"Uploading tasks to challenge {challenge_id}"
+        if len(lines) > MAX_UPLOAD_TASKS:
+            raise ValueError(
+                f"{action}: {len(lines)} tasks is over MapRoulette's limit of "
+                f"{MAX_UPLOAD_TASKS}. Lower the task limit."
+            )
+        body = "".join(lines).encode("utf-8")
+        if len(body) > MAX_UPLOAD_BYTES:
+            raise ValueError(
+                f"{action}: {len(body)} bytes is over MapRoulette's limit of "
+                f"{MAX_UPLOAD_BYTES}. Lower the task limit."
+            )
         response = self._session.put(
             f"{self.base_url}/api/v3/challenges/{challenge_id}/tasks",
-            data=gzip.compress(body.encode("utf-8")),
+            data=gzip.compress(body),
             headers={
                 "Authorization": f"Bearer {self._access_token}",
                 "Content-Type": "application/x-ndjson",
@@ -685,7 +754,7 @@ class MapRouletteTaskUploader:
         )
         raise_for_status(
             response,
-            f"Uploading tasks to challenge {challenge_id}",
+            action,
             {
                 401: token_hint,
                 403: token_hint,

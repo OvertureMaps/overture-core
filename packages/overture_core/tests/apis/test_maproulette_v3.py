@@ -65,10 +65,11 @@ def test_to_v3_tasks_builds_valid_unique_tasks() -> None:
             _feature("w1@1", bowtie),
             _feature("W1@1"),
             _feature(None, osm_identifier="w2"),
+            _feature("", osm_identifier="w3"),
         ]
     )
 
-    assert [task["id"] for task in tasks] == ["way/1@1", "way/2"]
+    assert [task["id"] for task in tasks] == ["way/1@1", "way/2", "way/3"]
     assert all("priority" not in task for task in tasks)
     assert shape(tasks[0]["geometry"]).is_valid
     assert shape(tasks[0]["geometry"]).geom_type == "MultiPolygon"
@@ -171,6 +172,54 @@ def test_to_v3_tasks_skips_features_without_geometry(
     assert "Skipping task way/1@1: it has no geometry" in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("identifier", "osm_identifier"),
+    [("", ""), ("x" * 256, "w1"), ("a\tb", "w1")],
+    ids=["empty", "too-long", "control-character"],
+)
+def test_to_v3_tasks_skips_invalid_ids(
+    identifier: str, osm_identifier: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    tasks = to_v3_tasks(
+        [_feature(identifier, osm_identifier=osm_identifier), _feature("w2@1")]
+    )
+
+    assert [task["id"] for task in tasks] == ["way/2@1"]
+    assert "Skipping task" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "value", ["a\x00b", {"note": ["\x00"]}], ids=["string", "nested"]
+)
+def test_to_v3_tasks_skips_properties_with_nul(
+    value: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    tasks = to_v3_tasks([_feature("w1@1", tag=value), _feature("w1@1")])
+
+    assert [task["properties"] for task in tasks] == [
+        {"identifier": "w1@1", "osmIdentifier": "w1"}
+    ]
+    assert "Skipping task way/1@1: its properties contain" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "geometry",
+    [
+        {"type": "Point", "coordinates": [181, 0]},
+        {"type": "Point", "coordinates": [0, -91]},
+        {"type": "LineString", "coordinates": [[179, 0], [181, 0]]},
+    ],
+    ids=["longitude", "latitude", "line"],
+)
+def test_to_v3_tasks_skips_coordinates_outside_wgs84(
+    geometry: dict[str, object], caplog: pytest.LogCaptureFixture
+) -> None:
+    tasks = to_v3_tasks([_feature("w1@1", geometry), _feature("w2@1")])
+
+    assert [task["id"] for task in tasks] == ["way/2@1"]
+    assert "Skipping task way/1@1: its coordinates are outside" in caplog.text
+
+
 class _Scalar:
     """Stands in for a numpy scalar, which pandas rows can carry."""
 
@@ -197,9 +246,12 @@ def test_retrying_session_replays_uploads_only_on_503() -> None:
     upload = session.get_adapter("https://maproulette.org/api/v3/challenges/9/tasks")
     assert isinstance(upload, HTTPAdapter)
 
-    assert upload.max_retries.is_retry("PUT", 503)
-    for status in (502, 504, 524):
-        assert not upload.max_retries.is_retry("PUT", status)
+    # urllib3 builds a new Retry for each retry, so check that one too.
+    for retry in (upload.max_retries, upload.max_retries.new()):
+        assert retry.is_retry("PUT", 503)
+        assert retry.is_retry("PUT", 503, has_retry_after=True)
+        for status in (413, 429, 502, 504, 524):
+            assert not retry.is_retry("PUT", status, has_retry_after=True)
     assert upload.max_retries.read == 0
 
 
@@ -250,3 +302,18 @@ def test_upload_tasks_explains_rejection(status: int, hint: str) -> None:
 
     with pytest.raises(requests.HTTPError, match=f"(?s)HTTP {status}.*{hint}"):
         _uploader(session).upload_tasks(9, [])
+
+
+@pytest.mark.parametrize(
+    ("limit", "value"), [("MAX_UPLOAD_TASKS", 1), ("MAX_UPLOAD_BYTES", 50)]
+)
+def test_upload_tasks_refuses_uploads_over_limits(
+    monkeypatch: pytest.MonkeyPatch, limit: str, value: int
+) -> None:
+    monkeypatch.setattr(maproulette, limit, value)
+    session = mock.Mock(spec=requests.Session)
+    tasks = to_v3_tasks([_feature("w1@1"), _feature("n2@1")])
+
+    with pytest.raises(ValueError, match="challenge 9: .* over MapRoulette's limit"):
+        _uploader(session).upload_tasks(9, tasks)
+    session.put.assert_not_called()
