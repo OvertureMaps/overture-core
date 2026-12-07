@@ -317,6 +317,15 @@ class TestLatestVersionEarliestRun:
                     "meta", "meta", BUCKET, index=index
                 )
 
+        with pytest.raises(ValueError, match="not both"):
+            SourceRawBundle.latest_version_earliest_run(
+                "meta",
+                "meta",
+                BUCKET,
+                store=store,
+                index=SourceRawBundle.index(BUCKET, store=store),
+            )
+
     def test_default_store_not_attached_to_returned_bundle(
         self, counted_s3: tuple[Any, list[tuple[Any, ...]]]
     ) -> None:
@@ -444,6 +453,15 @@ class TestCheckFreshness:
         wrong_index = SourceRawBundle.index("other", store=store)
         with pytest.raises(ValueError, match="index targets"):
             check_freshness([_spec("meta")], BUCKET, TODAY, index=wrong_index)
+
+        with pytest.raises(ValueError, match="not both"):
+            check_freshness(
+                [_spec("meta")],
+                BUCKET,
+                TODAY,
+                store=store,
+                index=SourceRawBundle.index(BUCKET, store=store),
+            )
 
 
 class TestSummarize:

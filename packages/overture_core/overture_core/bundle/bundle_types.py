@@ -206,24 +206,24 @@ class SourceRawBundle(_ProviderResourceBundle):
 
         Matches ``provider`` and ``resource`` case-insensitively across variants
         and sorts versions naturally. Pass *index* (from `SourceRawBundle.index`)
-        to share cached directory listings across lookups.
+        instead of *store* to share cached directory listings across lookups;
+        the result carries the index's store.
         """
         effective_root = cls.ROOT_PATH if root_path is None else root_path
-        scan_root = _compose_root(effective_root, namespace)
         if index is None:
-            active_index = ProviderResourceIndex(
-                bucket=bucket,
-                root_path=scan_root,
+            index = cls.index(
+                bucket,
+                namespace,
+                effective_root,
                 store=store,
                 required_markers=required_markers,
             )
-            attached_store = store
+        elif store is not None:
+            raise ValueError("Pass store or index, not both")
         else:
-            index._check_target(bucket, scan_root)
-            active_index = index
-            attached_store = store if store is not None else index._explicit_store
+            index.check_target(bucket, _compose_root(effective_root, namespace))
 
-        match = active_index.latest_version_earliest_run(provider, resource)
+        match = index.latest_version_earliest_run(provider, resource)
         if match is None:
             return None
         resolved_provider, resolved_resource, version, run = match
@@ -236,7 +236,7 @@ class SourceRawBundle(_ProviderResourceBundle):
             namespace=namespace,
             root_path=effective_root,
         )
-        return _with_store(bundle, attached_store)
+        return _with_store(bundle, index.store)
 
 
 class SourceIngestBundle(_MetricsBundle, _ProviderResourceBundle):

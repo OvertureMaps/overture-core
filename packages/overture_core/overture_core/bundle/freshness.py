@@ -11,11 +11,7 @@ import boto3
 from botocore.config import Config
 
 from overture_core.bundle.bundle_types import SourceRawBundle
-from overture_core.bundle.partitions import (
-    ProviderResourceIndex,
-    _compose_root,
-    parse_partition_date,
-)
+from overture_core.bundle.partitions import ProviderResourceIndex, parse_partition_date
 from overture_core.bundle.store import BundleStore, S3BundleStore
 
 MAX_S3_WORKERS = 16
@@ -57,7 +53,15 @@ class SourceFreshness:
 
 
 def received_date(version: str, run: str) -> datetime.date | None:
-    """Earlier of the parsed *run* and *version* dates, or ``None`` if neither parses."""
+    """When *version* first landed: the earlier of its *run* and *version* dates.
+
+    The version date counts because bundle cleanup can delete older runs of
+    an unchanged version, so the run alone could hide staleness. A version
+    that isn't a date (``v2024``, a job ID) is dated by its run alone, so a
+    collector that keeps re-collecting it looks fresh; for those sources the
+    check only catches a collector that has stopped. ``None`` if neither
+    parses.
+    """
     dates = [d for d in (parse_partition_date(run), parse_partition_date(version)) if d]
     return min(dates) if dates else None
 
@@ -75,11 +79,13 @@ def check_freshness(
 ) -> list[SourceFreshness]:
     """Check freshness of scheduled sources in *sources* against *today*.
 
-    Skips specs with ``max_age_days=None``. Pass *store* or a shared *index*
-    to customize or reuse S3 lookups.
+    Skips specs with ``max_age_days=None``. Pass *store* to customize S3
+    lookups, or a shared *index* (not both) to reuse cached listings.
     """
     if max_workers < 1:
         raise ValueError(f"max_workers must be >= 1, got {max_workers}")
+    if store is not None and index is not None:
+        raise ValueError("Pass store or index, not both")
 
     results = [
         SourceFreshness(
@@ -94,44 +100,34 @@ def check_freshness(
     if not results:
         return []
 
-    effective_root = SourceRawBundle.ROOT_PATH if root_path is None else root_path
-    scan_root = _compose_root(effective_root, namespace)
-    if index is None:
-        active_store = (
-            store
-            if store is not None
-            else S3BundleStore(
-                client=boto3.client(
-                    "s3", config=Config(max_pool_connections=max_workers)
-                )
-            )
+    if index is None and store is None:
+        store = S3BundleStore(
+            client=boto3.client("s3", config=Config(max_pool_connections=max_workers))
         )
-        active_index = SourceRawBundle.index(
-            bucket=bucket,
-            namespace=namespace,
-            root_path=effective_root,
-            store=active_store,
+    raw_index = (
+        index
+        if index is not None
+        else SourceRawBundle.index(bucket, namespace, root_path, store=store)
+    )
+
+    def lookup(result: SourceFreshness) -> SourceRawBundle | None:
+        return SourceRawBundle.latest_version_earliest_run(
+            result.provider,
+            result.resource,
+            bucket,
+            namespace,
+            root_path,
+            index=raw_index,
         )
-    else:
-        index._check_target(bucket, scan_root)
-        active_index = index
 
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        matches = list(
-            pool.map(
-                lambda r: active_index.latest_version_earliest_run(
-                    r.provider, r.resource
-                ),
-                results,
-            )
-        )
+        bundles = list(pool.map(lookup, results))
 
-    for result, match in zip(results, matches, strict=True):
-        if match is None:
+    for result, bundle in zip(results, bundles, strict=True):
+        if bundle is None:
             continue
-        _, _, version, run = match
-        result.version = version
-        received = received_date(version, run)
+        result.version = bundle.version
+        received = received_date(bundle.version, bundle.run)
         if received is not None:
             result.received = received.isoformat()
             result.age_days = (today - received).days
@@ -154,7 +150,6 @@ __all__ = [
     "SourceFreshness",
     "SourceSpec",
     "check_freshness",
-    "parse_partition_date",
     "received_date",
     "summarize",
 ]

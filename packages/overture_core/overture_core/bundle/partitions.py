@@ -93,6 +93,36 @@ def _split_run_uri(s3_uri: str) -> tuple[str, str, str | None]:
     )
 
 
+def _key_subdirs(store: BundleStore, bucket: str, prefix: str, key: str) -> list[str]:
+    """``key=<value>`` directory names directly under *prefix*.
+
+    Skips an empty value (``key=``), which can't form a bundle path.
+    """
+    tag = f"{key}="
+    dirs = [
+        name
+        for name in store.list_children(bucket, prefix)
+        if name.startswith(tag) and len(name) > len(tag)
+    ]
+    log.debug("Listed %d %s subdirs under s3://%s/%s", len(dirs), tag, bucket, prefix)
+    return dirs
+
+
+def _is_valid_leaf(
+    store: BundleStore, bucket: str, prefix: str, required_markers: tuple[str, ...]
+) -> bool:
+    """True if *prefix* has every required marker, or any content if none."""
+    for marker in required_markers:
+        if not store.exists(bucket, f"{prefix}{marker}"):
+            log.debug("Marker %r not found at s3://%s/%s", marker, bucket, prefix)
+            return False
+    if not required_markers:
+        exists = store.prefix_exists(bucket, prefix)
+        log.debug("Directory exists at s3://%s/%s: %s", bucket, prefix, exists)
+        return exists
+    return True
+
+
 def _resolve_partitions(
     bucket: str,
     root_path: str,
@@ -130,25 +160,8 @@ def _resolve_partitions(
         required_markers,
     )
 
-    def _list_subdirs(prefix: str) -> list[str]:
-        """Return immediate subdirectory names under *prefix*."""
-        dirs = store.list_children(bucket, prefix)
-        log.debug(
-            "Listed %d subdirs under s3://%s/%s: %s", len(dirs), bucket, prefix, dirs
-        )
-        return dirs
-
-    def _is_valid_leaf(prefix: str) -> bool:
-        """True if *prefix* has every required marker, or any content if none."""
-        for marker in required_markers:
-            if not store.exists(bucket, f"{prefix}{marker}"):
-                log.debug("Marker %r not found at s3://%s/%s", marker, bucket, prefix)
-                return False
-        if not required_markers:
-            exists = store.prefix_exists(bucket, prefix)
-            log.debug("Directory exists at s3://%s/%s: %s", bucket, prefix, exists)
-            return exists
-        return True
+    def _valid(prefix: str) -> bool:
+        return _is_valid_leaf(store, bucket, prefix, required_markers)
 
     def _resolve(prefix: str, keys: list[str]) -> dict[str, str] | None:
         """Recursively resolve *keys* under *prefix*.
@@ -159,7 +172,7 @@ def _resolve_partitions(
         """
         nonlocal failure
         if not keys:
-            valid = _is_valid_leaf(prefix)
+            valid = _valid(prefix)
             log.debug("Leaf s3://%s/%s valid=%s", bucket, prefix, valid)
             if not valid:
                 failure = (
@@ -183,7 +196,7 @@ def _resolve_partitions(
                 child_prefix,
             )
             if is_last:
-                if not _is_valid_leaf(child_prefix):
+                if not _valid(child_prefix):
                     log.warning(
                         "Override path s3://%s/%s has no valid leaf",
                         bucket,
@@ -205,12 +218,8 @@ def _resolve_partitions(
                 return None
             return {key: override, **deeper}
 
-        # "latest": newest first; an empty value (``key=``) can't form a bundle path.
-        candidates = [
-            d
-            for d in _list_subdirs(prefix)
-            if d.startswith(f"{key}=") and len(d) > len(key) + 1
-        ]
+        # "latest": newest first.
+        candidates = _key_subdirs(store, bucket, prefix, key)
         log.info(
             "Scanning %d candidate(s) for %s= under s3://%s/%s",
             len(candidates),
@@ -225,7 +234,7 @@ def _resolve_partitions(
             child_prefix = f"{prefix}{cand}/"
             log.debug("Trying candidate %s='%s'", key, val)
             if is_last:
-                if _is_valid_leaf(child_prefix):
+                if _valid(child_prefix):
                     log.info("Selected %s='%s'", key, val)
                     return {key: val}
             else:
@@ -285,14 +294,9 @@ def _walk_partitions(
             return
         key = remaining[0]
         rest = remaining[1:]
-        for name in store.list_children(bucket, prefix):
-            if not name.startswith(f"{key}="):
-                continue
-            value = name.split("=", 1)[1]
-            if not value:
-                continue
+        for name in _key_subdirs(store, bucket, prefix, key):
             child_prefix = f"{prefix}{name}/"
-            acc[key] = value
+            acc[key] = name.split("=", 1)[1]
             yield from _walk(child_prefix, rest, acc)
             acc.pop(key, None)
 
@@ -300,7 +304,11 @@ def _walk_partitions(
 
 
 class ProviderResourceIndex:
-    """Thread-safe, case-insensitive cache of ``provider=/resource=`` raw bundle listings."""
+    """Thread-safe, case-insensitive cache of ``provider=/resource=`` raw bundle listings.
+
+    `store` is the store passed in, or ``None`` when lookups use a default
+    `S3BundleStore`, as on a `Bundle`.
+    """
 
     def __init__(
         self,
@@ -313,27 +321,23 @@ class ProviderResourceIndex:
         self.bucket = bucket
         self.root_path = root_path.strip("/")
         self._base_prefix = _dir_prefix(self.root_path)
-        self._explicit_store = store
-        self.store = _store_or_default(store)
+        self.store = store
+        self._store = _store_or_default(store)
         self.required_markers = required_markers
         self._lock = threading.Lock()
         self._providers: dict[str, list[str]] | None = None
         self._resources: dict[str, dict[str, list[str]]] = {}
 
-    def _check_target(self, bucket: str, root_path: str) -> None:
-        if self.bucket != bucket or self.root_path != root_path:
+    def check_target(self, bucket: str, root_path: str) -> None:
+        """Raise `ValueError` unless this index lists *root_path* in *bucket*."""
+        if self.bucket != bucket or self.root_path != root_path.strip("/"):
             raise ValueError(
                 f"index targets s3://{self.bucket}/{self.root_path}, "
                 f"expected s3://{bucket}/{root_path}"
             )
 
     def _subdirs(self, prefix: str, key: str) -> list[str]:
-        tag = f"{key}="
-        return [
-            name
-            for name in self.store.list_children(self.bucket, prefix)
-            if name.startswith(tag) and len(name) > len(tag)
-        ]
+        return _key_subdirs(self._store, self.bucket, prefix, key)
 
     @staticmethod
     def _by_label(names: list[str]) -> dict[str, list[str]]:
@@ -341,14 +345,6 @@ class ProviderResourceIndex:
         for name in names:
             by_label.setdefault(name.split("=", 1)[1].lower(), []).append(name)
         return by_label
-
-    def _is_valid_leaf(self, run_prefix: str) -> bool:
-        if not self.required_markers:
-            return self.store.prefix_exists(self.bucket, run_prefix)
-        return all(
-            self.store.exists(self.bucket, f"{run_prefix}{marker}")
-            for marker in self.required_markers
-        )
 
     def _resource_entries(
         self, provider: str, resource: str
@@ -412,6 +408,8 @@ class ProviderResourceIndex:
                 )
             )
             for run, provider_val, resource_val, run_prefix in runs:
-                if self._is_valid_leaf(run_prefix):
+                if _is_valid_leaf(
+                    self._store, self.bucket, run_prefix, self.required_markers
+                ):
                     return (provider_val, resource_val, version, run)
         return None
