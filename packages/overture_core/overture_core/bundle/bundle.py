@@ -90,7 +90,6 @@ This module re-exports the model from:
 - `overture_core.bundle.cleanup` -- cleanup reports and `TableDropper`.
 - `overture_core.bundle.status` -- `BundleStatus` and `BundleStatusReport`.
 - `overture_core.bundle.store` -- `BundleStore` and its implementations.
-- `overture_core.bundle.freshness` -- source freshness checks and summaries.
 """
 
 from overture_core.bundle.base import Bundle

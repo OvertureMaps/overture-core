@@ -29,7 +29,12 @@ class SourceSpec:
 
 @dataclass
 class SourceFreshness:
-    """Freshness result for one source resource."""
+    """Freshness result for one source resource.
+
+    *matched* is the ``provider/resource`` as cased in S3. The lookup ignores
+    case, so it can differ from the spec's labels when the data sits under a
+    folder whose casing ingest may not read.
+    """
 
     provider: str
     resource: str
@@ -38,6 +43,7 @@ class SourceFreshness:
     version: str | None = None
     received: str | None = None
     age_days: int | None = None
+    matched: str | None = None
 
     @property
     def found(self) -> bool:
@@ -127,6 +133,7 @@ def check_freshness(
         if bundle is None:
             continue
         result.version = bundle.version
+        result.matched = f"{bundle.provider}/{bundle.resource}"
         received = received_date(bundle.version, bundle.run)
         if received is not None:
             result.received = received.isoformat()
@@ -135,10 +142,9 @@ def check_freshness(
     return results
 
 
-def summarize(theme: str, results: Sequence[SourceFreshness]) -> dict[str, object]:
+def summarize(results: Sequence[SourceFreshness]) -> dict[str, object]:
     """Summarize freshness results into checked count, late entries, and missing labels."""
     return {
-        "theme": theme,
         "checked": len(results),
         "late": [asdict(r) for r in results if r.late],
         "missing": [r.label for r in results if not r.found],

@@ -400,6 +400,18 @@ class TestCheckFreshness:
             esa.found and esa.received is None and esa.age_days is None and not esa.late
         )
         assert not results["krick/krick"].found and not results["krick/krick"].late
+        assert fsq.matched == "foursquare/foursquare"
+        assert results["krick/krick"].matched is None
+
+    def test_reports_s3_casing_of_matched_source(
+        self, store: InMemoryBundleStore
+    ) -> None:
+        _put_run(store, "geoBoundaries", "AGO_ADM2", "v2", "20261101T000000")
+        _put_run(store, "geoboundaries", "ago_adm2", "v1", "20260101T000000")
+        result = _check(store, [_spec("geoboundaries", "ago_adm2")])[
+            "geoboundaries/ago_adm2"
+        ]
+        assert (result.version, result.matched) == ("v2", "geoBoundaries/AGO_ADM2")
 
     def test_skips_unscheduled_and_empty_does_not_open_s3(
         self, store: InMemoryBundleStore
@@ -489,8 +501,7 @@ class TestSummarize:
         missing = SourceFreshness("krick", "krick", "Monthly", 39)
         undated = SourceFreshness("esa", "worldcover", "Monthly", 39, "2021")
 
-        assert summarize("places", [fresh, late, missing, undated]) == {
-            "theme": "places",
+        assert summarize([fresh, late, missing, undated]) == {
             "checked": 4,
             "late": [asdict(late)],
             "missing": ["krick/krick"],
