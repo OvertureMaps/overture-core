@@ -120,6 +120,20 @@ class TestValidateLocation:
             with pytest.raises(ValueError, match="Failed to validate source"):
                 validate_location("bucket", "prefix", label="source")
 
+    def test_non_client_error_translated_with_context(self):
+        s3 = MagicMock()
+        s3.head_bucket.side_effect = botocore.exceptions.NoCredentialsError()
+        with patch(PATCH_CLIENT, return_value=s3):
+            with pytest.raises(ValueError, match="^my_dataset: Failed to validate"):
+                validate_location("bucket", "prefix", context="my_dataset")
+
+    def test_non_client_error_propagates_without_context(self):
+        s3 = MagicMock()
+        s3.head_bucket.side_effect = botocore.exceptions.NoCredentialsError()
+        with patch(PATCH_CLIENT, return_value=s3):
+            with pytest.raises(botocore.exceptions.NoCredentialsError):
+                validate_location("bucket", "prefix")
+
     def test_not_writable(self):
         s3 = MagicMock()
         s3.put_object.side_effect = _client_error("AccessDenied", "PutObject")

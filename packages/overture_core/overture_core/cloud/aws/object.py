@@ -241,6 +241,7 @@ def validate_location(
     try:
         boto3.client("s3").head_bucket(Bucket=bucket)
         exists = not check_exists or prefix_exists(bucket, prefix)
+        writable = exists and (not check_writable or bucket_writable(bucket))
     except botocore.exceptions.ClientError as exc:
         code = exc.response.get("Error", {}).get("Code", "")
         if code in ("NoSuchBucket", "404"):
@@ -250,10 +251,17 @@ def validate_location(
         raise ValueError(
             f"{prefix_msg}Failed to validate {label} {uri}: {exc}"
         ) from exc
+    except Exception as exc:
+        # Without a context, keep the original exception type for existing callers.
+        if not context:
+            raise
+        raise ValueError(
+            f"{prefix_msg}Failed to validate {label} {uri}: {exc}"
+        ) from exc
 
     if not exists:
         raise ValueError(f"{prefix_msg}{label} path does not exist or is empty: {uri}")
-    if check_writable and not bucket_writable(bucket):
+    if not writable:
         raise ValueError(f"{prefix_msg}{label} bucket is not writable: {bucket}")
     logging.info("Validated %s %s", label, uri)
 
