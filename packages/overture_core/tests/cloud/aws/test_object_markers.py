@@ -133,6 +133,18 @@ class TestValidateLocation:
                     label="destination",
                 )
 
+    def test_context_prefixes_error(self):
+        s3 = MagicMock()
+        s3.list_objects_v2.return_value = {"KeyCount": 0}
+        with patch(PATCH_CLIENT, return_value=s3):
+            with pytest.raises(
+                ValueError,
+                match=r"^my_dataset: source path does not exist or is empty",
+            ):
+                validate_location(
+                    "bucket", "prefix", label="source", context="my_dataset"
+                )
+
 
 class TestConsoleUrl:
     def test_prefix_url(self):

@@ -1,5 +1,6 @@
 """Unit tests for ECS helpers."""
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from overture_core.cloud.aws.ecs import (
     ContainerImageInfo,
     build_awsvpc_network_configuration,
+    build_awsvpc_network_configuration_from_json,
     get_container_image_info,
 )
 
@@ -45,6 +47,37 @@ class TestBuildAwsvpcNetworkConfiguration:
         with pytest.raises(ValueError, match="vpc_private_subnets"):
             build_awsvpc_network_configuration(
                 {"security_group": "sg-1", "vpc_private_subnets": []}, public=False
+            )
+
+
+class TestBuildAwsvpcNetworkConfigurationFromJson:
+    def test_parses_json_string(self):
+        raw = json.dumps(NETWORKING)
+        assert build_awsvpc_network_configuration_from_json(raw) == (
+            build_awsvpc_network_configuration(NETWORKING)
+        )
+
+    def test_private(self):
+        raw = json.dumps(NETWORKING)
+        config = build_awsvpc_network_configuration_from_json(raw, public=False)
+        assert config["awsvpcConfiguration"]["subnets"] == ["subnet-priv-a"]
+
+    def test_malformed_json_names_source(self):
+        with pytest.raises(ValueError, match="Failed to parse ecs_networking_info"):
+            build_awsvpc_network_configuration_from_json("{not json")
+
+    def test_custom_source_in_error(self):
+        with pytest.raises(ValueError, match="Failed to parse my_var as JSON"):
+            build_awsvpc_network_configuration_from_json("{", source="my_var")
+
+    def test_non_object_json_rejected(self):
+        with pytest.raises(ValueError, match="must be a JSON object"):
+            build_awsvpc_network_configuration_from_json("[1, 2]")
+
+    def test_missing_key_propagates(self):
+        with pytest.raises(ValueError, match="security_group"):
+            build_awsvpc_network_configuration_from_json(
+                '{"vpc_public_subnets": ["s"]}'
             )
 
 
