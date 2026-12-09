@@ -251,6 +251,18 @@ class TestMavenCoordinates:
             "overture-divisions-spark-3.5_2.12-0.1.0-SNAPSHOT-dev-abc12345.jar"
         )
 
+    def test_artifact_path_supports_archives_and_classifiers(self):
+        libpostal = MavenCoordinates("org.overturemaps", "libpostal-data")
+        assert (
+            libpostal.artifact_path("libpostal-data", "1.1.0", extension="tar.gz")
+            == "org/overturemaps/libpostal-data/1.1.0/libpostal-data-1.1.0.tar.gz"
+        )
+        assert (
+            CORPUS.artifact_path("corpus-spark-3.5_2.12", "1.0.0", classifier="tests")
+            == "com/overturemaps/corpus-spark-3.5_2.12/1.0.0/"
+            "corpus-spark-3.5_2.12-1.0.0-tests.jar"
+        )
+
 
 class _Head:
     def __init__(self, present: set[str], status: int = 404):
@@ -351,3 +363,35 @@ class TestCodeArtifactMavenClient:
             ValueError, match=r"corpus-spark-3.3_2.12:v1 .* Spark 3.3.0 / Scala 2.12"
         ):
             _resolve(monkeypatch, maven, "3.3.0", "2.12", "v1", set())
+
+    def test_resolve_artifact_path_supports_classifier_and_extension(
+        self, maven, monkeypatch
+    ):
+        head = _Head({"corpus-spark-3.5_2.12-v1-tests.jar"})
+        monkeypatch.setattr("overture_core.cloud.aws.codeartifact.requests.head", head)
+        path = maven.resolve_artifact_path(
+            CORPUS, "v1", "3.5.4", "2.12", extension="jar", classifier="tests"
+        )
+        assert path.endswith("corpus-spark-3.5_2.12-v1-tests.jar")
+
+    def test_download_to_s3_streams_with_header_auth(self, maven):
+        s3 = MagicMock()
+        with patch("overture_core.cloud.aws.codeartifact.upload_from_url") as upload:
+            maven.download_to_s3(
+                "/org/overturemaps/libpostal-data/1.1.0/libpostal-data-1.1.0.tar.gz",
+                "my-bucket",
+                "cache/libpostal-data-1.1.0.tar.gz",
+                content_type="application/gzip",
+                client=s3,
+            )
+
+        upload.assert_called_once_with(
+            "https://dom-123.d.codeartifact.us-east-1.amazonaws.com/maven/mvn/"
+            "org/overturemaps/libpostal-data/1.1.0/libpostal-data-1.1.0.tar.gz",
+            "my-bucket",
+            "cache/libpostal-data-1.1.0.tar.gz",
+            auth=("aws", "tok"),
+            content_type="application/gzip",
+            max_attempts=3,
+            client=s3,
+        )

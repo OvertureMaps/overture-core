@@ -8,18 +8,23 @@ import re
 import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import IO, Any
 from urllib.parse import quote, urlparse
 from uuid import uuid4
 
 import boto3
 import botocore.exceptions
+import requests
+import urllib3.exceptions
 from boto3.s3.transfer import TransferConfig
+
+from overture_core.urls import mask_url_credentials
 
 # 256 MB parts and 10 concurrent threads gives good throughput for large-file
 # copies without saturating a task's network allocation.
 _MULTIPART_CHUNK_BYTES = 256 * 1024 * 1024
 _DEFAULT_MAX_CONCURRENCY = 10
+_RETRYABLE_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
 
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 
@@ -374,6 +379,91 @@ def put_object(
     if cache_control is not None:
         kwargs["CacheControl"] = cache_control
     _s3(client).put_object(**kwargs)
+
+
+def upload_fileobj(
+    bucket: str,
+    key: str,
+    fileobj: IO[bytes],
+    *,
+    content_type: str | None = None,
+    cache_control: str | None = None,
+    client: Any = None,
+) -> None:
+    """Stream *fileobj* into ``bucket/key`` using boto3's managed upload."""
+    extra_args: dict[str, str] = {}
+    if content_type is not None:
+        extra_args["ContentType"] = content_type
+    if cache_control is not None:
+        extra_args["CacheControl"] = cache_control
+    _s3(client).upload_fileobj(fileobj, bucket, key, ExtraArgs=extra_args or None)
+
+
+def _is_retryable_http_error(exc: Exception) -> bool:
+    if isinstance(exc, requests.HTTPError):
+        return (
+            exc.response is not None
+            and exc.response.status_code in _RETRYABLE_HTTP_STATUSES
+        )
+    return isinstance(
+        exc,
+        (
+            requests.ConnectionError,
+            requests.Timeout,
+            requests.exceptions.ChunkedEncodingError,
+            urllib3.exceptions.HTTPError,
+        ),
+    )
+
+
+def upload_from_url(
+    url: str,
+    bucket: str,
+    key: str,
+    *,
+    auth: tuple[str, str] | None = None,
+    content_type: str | None = None,
+    cache_control: str | None = None,
+    timeout: float | tuple[float, float] = (10.0, 120.0),
+    max_attempts: int = 3,
+    client: Any = None,
+) -> None:
+    """Stream an HTTP(S) response from *url* directly into ``bucket/key``.
+
+    Retries transient HTTP statuses (429, 5xx) and connection or mid-stream
+    read drops with exponential backoff. Permanent errors (such as 401, 403,
+    404) fail immediately.
+    """
+    s3 = _s3(client)
+    for attempt in range(max_attempts):
+        try:
+            with requests.get(url, stream=True, auth=auth, timeout=timeout) as response:
+                response.raise_for_status()
+                response.raw.decode_content = True
+                upload_fileobj(
+                    bucket,
+                    key,
+                    response.raw,
+                    content_type=content_type,
+                    cache_control=cache_control,
+                    client=s3,
+                )
+            return
+        except Exception as exc:
+            if not _is_retryable_http_error(exc) or attempt == max_attempts - 1:
+                raise
+            delay = 2**attempt
+            logging.warning(
+                "Streaming %s to s3://%s/%s failed (attempt %d/%d): %s; retrying in %ds",
+                mask_url_credentials(url),
+                bucket,
+                key,
+                attempt + 1,
+                max_attempts,
+                mask_url_credentials(str(exc)),
+                delay,
+            )
+            time.sleep(delay)
 
 
 def presigned_url(
