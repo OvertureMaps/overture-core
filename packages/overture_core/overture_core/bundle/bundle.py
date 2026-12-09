@@ -102,6 +102,7 @@ from overture_core.bundle.bundle_types import (
     SourceRawBundle,
     ThemeAssembleBundle,
     ThemePromoteBundle,
+    release_version_from_uri,
 )
 from overture_core.bundle.cleanup import (
     BundleDecision,
@@ -152,4 +153,5 @@ __all__ = [
     "ThemePromoteBundle",
     "parse_partition_date",
     "pairs_needing_processing",
+    "release_version_from_uri",
 ]

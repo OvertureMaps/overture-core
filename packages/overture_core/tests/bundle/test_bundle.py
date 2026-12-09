@@ -30,6 +30,7 @@ from overture_core.bundle.bundle import (
     ThemePromoteBundle,
     _natural_key,
     _resolve_partitions,
+    release_version_from_uri,
 )
 from overture_core.bundle.status import _derive_status, _metadata_section_statuses
 from overture_core.bundle.store import InMemoryBundleStore, S3BundleStore
@@ -2470,3 +2471,33 @@ class TestStoreInjection:
         b.store.write("bkt", "theme_stage/theme=t/run=r1/success")
         twin = pickle.loads(pickle.dumps(b))
         assert twin.is_successful() is True
+
+
+@pytest.mark.parametrize(
+    ("uri", "version"),
+    [
+        (
+            "s3://bkt/release_candidate/release=2026-03-18.0/run=20260318T000000",
+            "2026-03-18.0",
+        ),
+        (
+            "s3://bkt/ns/release_candidate/release=2026-03-18.1/run=r1",
+            "2026-03-18.1",
+        ),
+    ],
+)
+def test_release_version_from_uri_returns_version(uri: str, version: str) -> None:
+    assert release_version_from_uri(uri) == version
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "s3://bkt/theme_stage/theme=t/run=r1",
+        "s3://bkt/release_candidate/release=latest/run=r1",
+        "s3://bkt/release_candidate/release=2026-03-18.0",
+    ],
+)
+def test_release_version_from_uri_rejects_other_uris(uri: str) -> None:
+    with pytest.raises(ValueError, match="Not a release candidate bundle"):
+        release_version_from_uri(uri)
