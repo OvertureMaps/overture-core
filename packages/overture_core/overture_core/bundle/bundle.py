@@ -90,6 +90,7 @@ This module re-exports the model from:
 - `overture_core.bundle.cleanup` -- cleanup reports and `TableDropper`.
 - `overture_core.bundle.status` -- `BundleStatus` and `BundleStatusReport`.
 - `overture_core.bundle.store` -- `BundleStore` and its implementations.
+- `overture_core.bundle.selection` -- `pairs_needing_processing`.
 """
 
 from overture_core.bundle.base import Bundle
@@ -121,6 +122,7 @@ from overture_core.bundle.partitions import (
 )
 from overture_core.bundle.partitions import _natural_key as _natural_key
 from overture_core.bundle.partitions import _resolve_partitions as _resolve_partitions
+from overture_core.bundle.selection import pairs_needing_processing
 from overture_core.bundle.status import BundleStatus, BundleStatusReport
 from overture_core.bundle.store import BundleStore, S3BundleStore
 
@@ -149,4 +151,5 @@ __all__ = [
     "ThemeAssembleBundle",
     "ThemePromoteBundle",
     "parse_partition_date",
+    "pairs_needing_processing",
 ]
