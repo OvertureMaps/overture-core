@@ -1,5 +1,6 @@
 """ECS task and network configuration helpers built on boto3."""
 
+import json
 import logging
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -48,6 +49,30 @@ def build_awsvpc_network_configuration(
             "assignPublicIp": "ENABLED" if public else "DISABLED",
         }
     }
+
+
+def build_awsvpc_network_configuration_from_json(
+    raw: str, *, public: bool = True, source: str = "ecs_networking_info"
+) -> dict[str, Any]:
+    """Parse a networking-info JSON string and build its ECS ``networkConfiguration``.
+
+    Args:
+        raw: JSON text in the shape accepted by
+            :func:`build_awsvpc_network_configuration`.
+        public: Use public subnets with a public IP (default), or private ones.
+        source: Name of the config value, used in error messages.
+
+    Raises:
+        ValueError: If *raw* is not valid JSON, is not an object, or is missing
+            the security group or the selected subnet list.
+    """
+    try:
+        networking_info = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Failed to parse {source} as JSON: {exc}") from exc
+    if not isinstance(networking_info, dict):
+        raise ValueError(f"{source} must be a JSON object")
+    return build_awsvpc_network_configuration(networking_info, public=public)
 
 
 @dataclass(frozen=True)

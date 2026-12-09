@@ -213,6 +213,7 @@ def validate_location(
     check_exists: bool = True,
     check_writable: bool = False,
     label: str = "location",
+    context: str | None = None,
 ) -> None:
     """Validate that an S3 location exists and/or is writable, raising if not.
 
@@ -227,6 +228,8 @@ def validate_location(
         check_exists: Require at least one object under *prefix*.
         check_writable: Require the bucket to accept a write probe.
         label: Human-readable name for error messages (e.g. ``"source"``).
+        context: Optional caller context (e.g. a dataset name). When set, it
+            prefixes every error message as ``"<context>: <message>"``.
 
     Raises:
         ValueError: If the bucket is missing, the prefix is empty when
@@ -234,19 +237,32 @@ def validate_location(
             *check_writable* is set, or any other S3 error occurs.
     """
     uri = build_s3_uri(bucket, prefix)
+    prefix_msg = f"{context}: " if context else ""
     try:
         boto3.client("s3").head_bucket(Bucket=bucket)
         exists = not check_exists or prefix_exists(bucket, prefix)
+        writable = exists and (not check_writable or bucket_writable(bucket))
     except botocore.exceptions.ClientError as exc:
         code = exc.response.get("Error", {}).get("Code", "")
         if code in ("NoSuchBucket", "404"):
-            raise ValueError(f"{label} bucket does not exist: {bucket}") from exc
-        raise ValueError(f"Failed to validate {label} {uri}: {exc}") from exc
+            raise ValueError(
+                f"{prefix_msg}{label} bucket does not exist: {bucket}"
+            ) from exc
+        raise ValueError(
+            f"{prefix_msg}Failed to validate {label} {uri}: {exc}"
+        ) from exc
+    except Exception as exc:
+        # Without a context, keep the original exception type for existing callers.
+        if not context:
+            raise
+        raise ValueError(
+            f"{prefix_msg}Failed to validate {label} {uri}: {exc}"
+        ) from exc
 
     if not exists:
-        raise ValueError(f"{label} path does not exist or is empty: {uri}")
-    if check_writable and not bucket_writable(bucket):
-        raise ValueError(f"{label} bucket is not writable: {bucket}")
+        raise ValueError(f"{prefix_msg}{label} path does not exist or is empty: {uri}")
+    if not writable:
+        raise ValueError(f"{prefix_msg}{label} bucket is not writable: {bucket}")
     logging.info("Validated %s %s", label, uri)
 
 
