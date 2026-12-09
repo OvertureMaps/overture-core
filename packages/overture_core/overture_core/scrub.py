@@ -1,0 +1,78 @@
+"""Secret redaction for text and run configuration that gets republished.
+
+Task logs, job output, run configuration, and agent prose can end up in chat,
+issue trackers, or stored JSON. Scrub them at collection and again at the
+posting boundary. Scrubbing is idempotent.
+"""
+
+from __future__ import annotations
+
+import re
+
+REDACTED = "[REDACTED]"
+
+_SECRET_KEY = (
+    r"(?:aws_secret_access_key|aws_session_token|passw(?:or)?d|secret|token|"
+    r"api_?key|private_key|credentials?)"
+)
+
+# Patterns that look like secrets, tokens, or keys.
+_SECRET_PATTERNS = [
+    # key=value / key: value, including JSON-style quoted keys and values:
+    # password=hunter2, "token": "abc", 'api_key': 'x'
+    re.compile(
+        rf"(?i)[\"']?{_SECRET_KEY}[\"']?\s*[=:]\s*(?:\"[^\"\n]*\"|'[^'\n]*'|\S+)"
+    ),
+    re.compile(r"AKIA[0-9A-Z]{16}"),  # AWS access key ID
+    re.compile(r"(?i)bearer\s+[a-zA-Z0-9\-._~+/]+=*"),  # Authorization bearer tokens
+    re.compile(r"ghp_[a-zA-Z0-9]{36}"),  # GitHub PATs
+    re.compile(r"ghs_[a-zA-Z0-9]{36}"),  # GitHub App tokens
+    # PEM private keys. An unterminated block (tail cut mid-key) redacts to
+    # the end of the text.
+    re.compile(
+        r"-----BEGIN[^\n]*PRIVATE KEY-----[\s\S]*?(?:-----END[^\n]*PRIVATE KEY-----|\Z)"
+    ),
+]
+
+# Configuration keys whose value is a secret whatever it looks like.
+_SECRET_KEY_NAME_RE = re.compile(rf"(?i){_SECRET_KEY}")
+
+
+def scrub_logs(text: str | None) -> str | None:
+    """Remove tokens, secrets, and obvious PII from log text."""
+    if not text:
+        return text
+    result = text
+    for pattern in _SECRET_PATTERNS:
+        result = pattern.sub(REDACTED, result)
+    return result
+
+
+def scrub_lines(lines: list[str]) -> list[str]:
+    """Scrub log lines as one text so multi-line secrets (PEM blocks) are caught."""
+    if not lines:
+        return lines
+    scrubbed = scrub_logs("\n".join(lines))
+    if scrubbed is None:
+        return []
+    return scrubbed.split("\n")
+
+
+def scrub_config(value: object) -> object:
+    """Recursively redact a run configuration or params structure.
+
+    Values under secret-looking keys (``db_password``, ``api_token``) are
+    replaced whole. Every other string is run through `scrub_logs`.
+    """
+    if isinstance(value, dict):
+        return {
+            str(key): REDACTED
+            if _SECRET_KEY_NAME_RE.search(str(key))
+            else scrub_config(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [scrub_config(item) for item in value]
+    if isinstance(value, str):
+        return scrub_logs(value)
+    return value
