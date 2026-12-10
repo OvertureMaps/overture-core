@@ -9,10 +9,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
+from typing import Any
 
 import boto3
 import requests
 from packaging.version import InvalidVersion, Version
+
+from overture_core.cloud.aws.object import upload_from_url
 
 
 def get_codeartifact_token(domain: str, domain_owner: str, region: str) -> str:
@@ -214,14 +217,26 @@ class MavenCoordinates:
         spark_compat = ".".join(spark_version.split(".")[:2])
         return f"{self.base_artifact_id}-spark-{spark_compat}_{scala_version}"
 
+    def artifact_path(
+        self,
+        artifact_id: str,
+        version: str,
+        *,
+        extension: str = "jar",
+        classifier: str | None = None,
+    ) -> str:
+        """Repository-relative Maven path for an artifact with *extension* and optional *classifier*."""
+        group_path = self.group_id.replace(".", "/")
+        suffix = f"-{classifier}" if classifier else ""
+        return f"{group_path}/{artifact_id}/{version}/{artifact_id}-{version}{suffix}.{extension}"
+
     def jar_path(self, artifact_id: str, version: str) -> str:
         """Repository-relative path of the JAR, per the Maven layout."""
-        group_path = self.group_id.replace(".", "/")
-        return f"{group_path}/{artifact_id}/{version}/{artifact_id}-{version}.jar"
+        return self.artifact_path(artifact_id, version)
 
 
 class CodeArtifactMavenClient(CodeArtifactClient):
-    """Locate JARs in a CodeArtifact Maven repository for a given Spark runtime."""
+    """Locate and stage artifacts in a CodeArtifact Maven repository."""
 
     def get_url(self) -> str:
         return f"https://{self.host}/maven/{self.repository}/"
@@ -247,6 +262,41 @@ class CodeArtifactMavenClient(CodeArtifactClient):
         response.raise_for_status()
         return True
 
+    def resolve_artifact_path(
+        self,
+        coordinates: MavenCoordinates,
+        version: str,
+        spark_version: str,
+        scala_version: str,
+        *,
+        extension: str = "jar",
+        classifier: str | None = None,
+    ) -> str:
+        """Repository-relative path of the artifact published for this runtime's platform line.
+
+        Falls back to ``base_artifact_id`` for Scala 2.12 when the per-line
+        artifact is absent. Raises ``ValueError`` if missing.
+        """
+        artifact_id = coordinates.artifact_id(spark_version, scala_version)
+        path = coordinates.artifact_path(
+            artifact_id, version, extension=extension, classifier=classifier
+        )
+        if not self.exists(path):
+            legacy = coordinates.artifact_path(
+                coordinates.base_artifact_id,
+                version,
+                extension=extension,
+                classifier=classifier,
+            )
+            if scala_version == "2.12" and self.exists(legacy):
+                return legacy
+            raise ValueError(
+                f"No {artifact_id}:{version} in CodeArtifact repository "
+                f"{self.repository} for Spark {spark_version} / Scala {scala_version}. "
+                "Either that platform line isn't published, or the version predates it."
+            )
+        return path
+
     def resolve_jar_url(
         self,
         coordinates: MavenCoordinates,
@@ -254,23 +304,29 @@ class CodeArtifactMavenClient(CodeArtifactClient):
         spark_version: str,
         scala_version: str,
     ) -> str:
-        """Authenticated download URL of the JAR published for this runtime's platform line.
-
-        Versions published before platform lines exist only under the bare artifact ID
-        (Spark 3.5 / Scala 2.12), so a Scala 2.12 runtime falls back to that path when
-        the per-line JAR is missing. Anything else missing raises ``ValueError`` naming
-        the coordinates that were looked up.
-        """
-        artifact_id = coordinates.artifact_id(spark_version, scala_version)
-        jar_path = coordinates.jar_path(artifact_id, version)
-        if not self.exists(jar_path):
-            legacy = coordinates.jar_path(coordinates.base_artifact_id, version)
-            if scala_version == "2.12" and self.exists(legacy):
-                jar_path = legacy
-            else:
-                raise ValueError(
-                    f"No {artifact_id}:{version} in CodeArtifact repository "
-                    f"{self.repository} for Spark {spark_version} / Scala {scala_version}. "
-                    "Either that platform line isn't published, or the version predates it."
-                )
+        """Authenticated download URL of the JAR published for this runtime's platform line."""
+        jar_path = self.resolve_artifact_path(
+            coordinates, version, spark_version, scala_version
+        )
         return f"https://aws:{self.get_auth_token()}@{self.host}/maven/{self.repository}/{jar_path}"
+
+    def download_to_s3(
+        self,
+        path: str,
+        bucket: str,
+        key: str,
+        *,
+        content_type: str | None = None,
+        max_attempts: int = 3,
+        client: Any = None,
+    ) -> None:
+        """Stream a repository-relative Maven *path* into ``s3://bucket/key``."""
+        upload_from_url(
+            f"{self.get_url()}{path.lstrip('/')}",
+            bucket,
+            key,
+            auth=("aws", self.get_auth_token()),
+            content_type=content_type,
+            max_attempts=max_attempts,
+            client=client,
+        )
