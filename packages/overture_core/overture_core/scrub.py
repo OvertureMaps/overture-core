@@ -48,6 +48,11 @@ _SECRET_PATTERNS = [
         r"gh[pousr]_[a-zA-Z0-9]{36,}"
     ),  # GitHub PATs, OAuth, app and refresh tokens
     re.compile(r"github_pat_[a-zA-Z0-9_]{22,}"),  # GitHub fine-grained PATs
+    # "Bearer <token>" with no key before it, e.g. "ERROR: Bearer eyJ.abc rejected".
+    # Requires a digit or token punctuation so plain words are kept.
+    re.compile(
+        r"(?i:bearer)[ \t]+(?=[A-Za-z0-9._~+/-]*[0-9._~+/-])[A-Za-z0-9._~+/-]{8,}=*"
+    ),
     # user:password in a URL, e.g. https://aws:<token>@host/...
     re.compile(r"(?<=://)[^\s/@:]+:[^\s/@]+(?=@)"),
 ]

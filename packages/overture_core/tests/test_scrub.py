@@ -194,6 +194,22 @@ class TestScrubRegressions:
         assert out is not None
         assert "abc123456789" not in out
 
+    def test_bare_bearer_token_is_redacted(self) -> None:
+        out = scrub_logs("ERROR: Bearer eyJhbGciOi.abc rejected")
+        assert out is not None
+        assert "eyJhbGciOi.abc" not in out
+        assert out.startswith("ERROR: ")
+        assert out.endswith(" rejected")
+
+    def test_bare_lowercase_bearer_token_is_redacted(self) -> None:
+        out = scrub_logs("retrying with bearer abc123def456")
+        assert out is not None
+        assert "abc123def456" not in out
+
+    def test_bare_bearer_prose_is_kept(self) -> None:
+        text = "the bearer assessment is pending"
+        assert scrub_logs(text) == text
+
     def test_basic_authorization_is_redacted(self) -> None:
         out = scrub_logs("Authorization: Basic dXNlcjpwYXNz")
         assert out is not None
