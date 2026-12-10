@@ -8,13 +8,15 @@ from unittest.mock import MagicMock, patch
 import botocore.exceptions
 import pytest
 import requests
-import urllib3.exceptions
+import urllib3
+from requests.adapters import HTTPAdapter
 
 from overture_core.cloud.aws.object import (
     ConditionalWriteConflictError,
     ConditionalWriteUnsupportedError,
     CopyResult,
     DeletePrefixError,
+    _build_retry_session,
     build_s3_uri,
     bucket_writable,
     copy_prefix,
@@ -818,7 +820,21 @@ class TestUploadFileobjAndUrl:
         assert head["CacheControl"] == "max-age=60"
         assert get_object_bytes("bucket", "data.tar.gz", client=moto_s3) == b"bytes"
 
-    def test_upload_from_url_streams_and_retries_transient_and_midstream_errors(
+    def test_retry_session_mounts_urllib3_retry_adapter(self):
+        with _build_retry_session(max_attempts=4) as session:
+            for scheme in ("https://", "http://"):
+                adapter = session.get_adapter(f"{scheme}example.com")
+                assert isinstance(adapter, HTTPAdapter)
+                retry = adapter.max_retries
+                assert retry.total == 3
+                assert retry.backoff_factor == 1
+                assert retry.respect_retry_after_header is True
+                assert retry.raise_on_status is False
+                assert retry.status_forcelist == frozenset({429, 500, 502, 503, 504})
+                if hasattr(retry, "backoff_jitter"):
+                    assert retry.backoff_jitter == 0.5
+
+    def test_upload_from_url_retries_midstream_and_short_responses(
         self, moto_s3, caplog
     ):
         class _DroppingStream(io.RawIOBase):
@@ -831,16 +847,17 @@ class TestUploadFileobjAndUrl:
         moto_s3.create_bucket(Bucket="bucket")
         broken_stream = _stream_response(b"")
         broken_stream.raw = _DroppingStream()
-        responses = [
-            _stream_response(b"", status_code=503),
-            broken_stream,
-            _stream_response(b"jar-body"),
-        ]
+        truncated_stream = _stream_response(b"")
+        truncated_stream.raw = urllib3.HTTPResponse(
+            body=io.BytesIO(b"short"),
+            headers={"Content-Length": "100"},
+            preload_content=False,
+            enforce_content_length=False,
+        )
+        responses = [broken_stream, truncated_stream, _stream_response(b"jar-body")]
         with (
             caplog.at_level(logging.WARNING),
-            patch(
-                "overture_core.cloud.aws.object.requests.get", side_effect=responses
-            ) as mock_get,
+            patch.object(requests.Session, "get", side_effect=responses) as mock_get,
             patch("overture_core.cloud.aws.object.time.sleep") as mock_sleep,
         ):
             upload_from_url(
@@ -853,15 +870,39 @@ class TestUploadFileobjAndUrl:
             )
 
         assert mock_get.call_count == 3
-        assert [c.args[0] for c in mock_sleep.call_args_list] == [1, 2]
+        assert mock_sleep.call_count == 2
+        assert 1.0 <= mock_sleep.call_args_list[0].args[0] <= 1.5
+        assert 2.0 <= mock_sleep.call_args_list[1].args[0] <= 2.5
         assert "s3cr3t" not in caplog.text
         assert get_object_bytes("bucket", "a.jar", client=moto_s3) == b"jar-body"
 
-    def test_upload_from_url_does_not_retry_permanent_http_error(self):
+    def test_upload_from_url_raises_when_midstream_retries_exhausted(self, moto_s3):
+        moto_s3.create_bucket(Bucket="bucket")
+        truncated = _stream_response(b"")
+        truncated.raw = urllib3.HTTPResponse(
+            body=io.BytesIO(b"short"),
+            headers={"Content-Length": "100"},
+            preload_content=False,
+            enforce_content_length=False,
+        )
+        with (
+            patch.object(requests.Session, "get", return_value=truncated),
+            pytest.raises(urllib3.exceptions.ProtocolError),
+        ):
+            upload_from_url(
+                "https://example.com/a.jar",
+                "bucket",
+                "a.jar",
+                max_attempts=1,
+                client=moto_s3,
+            )
+
+    def test_upload_from_url_does_not_retry_permanent_errors(self):
         s3 = MagicMock()
         with (
-            patch(
-                "overture_core.cloud.aws.object.requests.get",
+            patch.object(
+                requests.Session,
+                "get",
                 return_value=_stream_response(b"", status_code=404),
             ) as mock_get,
             patch("overture_core.cloud.aws.object.time.sleep") as mock_sleep,
@@ -876,7 +917,7 @@ class TestUploadFileobjAndUrl:
     def test_upload_from_url_rejects_non_positive_max_attempts(self, max_attempts):
         with (
             patch("overture_core.cloud.aws.object.boto3.client") as mock_boto,
-            patch("overture_core.cloud.aws.object.requests.get") as mock_get,
+            patch.object(requests.Session, "get") as mock_get,
         ):
             with pytest.raises(ValueError, match="max_attempts must be at least 1"):
                 upload_from_url(

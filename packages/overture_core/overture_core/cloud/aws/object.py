@@ -18,6 +18,8 @@ import botocore.exceptions
 import requests
 import urllib3.exceptions
 from boto3.s3.transfer import TransferConfig
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from overture_core.urls import mask_url_credentials
 
@@ -26,6 +28,11 @@ from overture_core.urls import mask_url_credentials
 _MULTIPART_CHUNK_BYTES = 256 * 1024 * 1024
 _DEFAULT_MAX_CONCURRENCY = 10
 _RETRYABLE_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
+_MIDSTREAM_ERRORS = (
+    urllib3.exceptions.ProtocolError,
+    urllib3.exceptions.ReadTimeoutError,
+    requests.exceptions.ChunkedEncodingError,
+)
 
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 
@@ -430,21 +437,21 @@ def upload_fileobj(
     _s3(client).upload_fileobj(fileobj, bucket, key, ExtraArgs=extra_args or None)
 
 
-def _is_retryable_http_error(exc: Exception) -> bool:
-    if isinstance(exc, requests.HTTPError):
-        return (
-            exc.response is not None
-            and exc.response.status_code in _RETRYABLE_HTTP_STATUSES
-        )
-    return isinstance(
-        exc,
-        (
-            requests.ConnectionError,
-            requests.Timeout,
-            requests.exceptions.ChunkedEncodingError,
-            urllib3.exceptions.HTTPError,
-        ),
+def _build_retry_session(max_attempts: int) -> requests.Session:
+    retry = Retry(
+        total=max_attempts - 1,
+        backoff_factor=1,
+        status_forcelist=_RETRYABLE_HTTP_STATUSES,
+        respect_retry_after_header=True,
+        raise_on_status=False,
     )
+    if hasattr(retry, "backoff_jitter"):
+        retry.backoff_jitter = 0.5
+    adapter = HTTPAdapter(max_retries=retry)
+    session = requests.Session()
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    return session
 
 
 def upload_from_url(
@@ -461,42 +468,47 @@ def upload_from_url(
 ) -> None:
     """Stream an HTTP(S) response from *url* directly into ``bucket/key``.
 
-    Retries transient HTTP statuses (429, 5xx) and connection or mid-stream
-    read drops with exponential backoff. Permanent errors (such as 401, 403,
-    404) fail immediately.
+    urllib3 retries transient HTTP statuses (429, 5xx) and connection errors
+    with jittered backoff and ``Retry-After`` handling. Mid-stream body drops
+    are retried in an outer loop. Permanent errors (such as 401, 403, 404, or
+    SSL failures) fail immediately.
     """
     if max_attempts < 1:
         raise ValueError(f"max_attempts must be at least 1, got {max_attempts}")
     s3 = _s3(client)
-    for attempt in range(max_attempts):
-        try:
-            with requests.get(url, stream=True, auth=auth, timeout=timeout) as response:
-                response.raise_for_status()
-                response.raw.decode_content = True
-                upload_fileobj(
+    with _build_retry_session(max_attempts) as session:
+        for attempt in range(max_attempts):
+            try:
+                with session.get(
+                    url, stream=True, auth=auth, timeout=timeout
+                ) as response:
+                    response.raise_for_status()
+                    response.raw.decode_content = True
+                    response.raw.enforce_content_length = True
+                    upload_fileobj(
+                        bucket,
+                        key,
+                        response.raw,
+                        content_type=content_type,
+                        cache_control=cache_control,
+                        client=s3,
+                    )
+                return
+            except _MIDSTREAM_ERRORS as exc:
+                if attempt == max_attempts - 1:
+                    raise
+                delay = 2**attempt + random.uniform(0, 0.5)
+                logger.warning(
+                    "Streaming %s to s3://%s/%s failed mid-stream (attempt %d/%d): %s; retrying in %.1fs",
+                    mask_url_credentials(url),
                     bucket,
                     key,
-                    response.raw,
-                    content_type=content_type,
-                    cache_control=cache_control,
-                    client=s3,
+                    attempt + 1,
+                    max_attempts,
+                    mask_url_credentials(str(exc)),
+                    delay,
                 )
-            return
-        except Exception as exc:
-            if not _is_retryable_http_error(exc) or attempt == max_attempts - 1:
-                raise
-            delay = 2**attempt
-            logging.warning(
-                "Streaming %s to s3://%s/%s failed (attempt %d/%d): %s; retrying in %ds",
-                mask_url_credentials(url),
-                bucket,
-                key,
-                attempt + 1,
-                max_attempts,
-                mask_url_credentials(str(exc)),
-                delay,
-            )
-            time.sleep(delay)
+                time.sleep(delay)
 
 
 def presigned_url(
