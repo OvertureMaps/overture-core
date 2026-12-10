@@ -153,3 +153,19 @@ class TestScrubRegressions:
     def test_key_value_separator_does_not_cross_lines(self) -> None:
         lines = ["Loading credentials:", "Found 3 profiles"]
         assert scrub_lines(lines) == lines
+
+    def test_aws_sts_secret_access_key_field(self) -> None:
+        out = scrub_logs('{"Credentials": {"SecretAccessKey": "example-secret"}}')
+        assert out is not None
+        assert "example-secret" not in out
+
+    def test_truncated_quoted_secret_is_redacted_to_end(self) -> None:
+        out = scrub_logs('{"password": "prefix SECRET_TAIL')
+        assert out is not None
+        assert "SECRET_TAIL" not in out
+        assert "prefix" not in out
+
+    def test_truncated_value_with_trailing_backslash(self) -> None:
+        out = scrub_logs('{"password": "abc\\')
+        assert out is not None
+        assert "abc" not in out

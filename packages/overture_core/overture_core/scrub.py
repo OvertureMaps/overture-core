@@ -12,11 +12,13 @@ import re
 REDACTED = "[REDACTED]"
 
 _SECRET_KEY = (
-    r"(?:aws_secret_access_key|aws_session_token|passw(?:or)?d|secret(?:_key)?|"
-    r"token|api_?key|private_key|credentials?)"
+    r"(?:aws_secret_access_key|secret_?access_?key|aws_session_token|"
+    r"passw(?:or)?d|secret(?:_key)?|token|api_?key|private_key|credentials?)"
 )
 
-_QUOTED = r"(?:\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*')"
+# A quoted string runs to its closing quote, or to end of input when it is
+# unterminated (a truncated log). A trailing lone backslash is part of it.
+_QUOTED = r"(?:\"(?:\\[\s\S]?|[^\"\\])*(?:\"|\Z)|'(?:\\[\s\S]?|[^'\\])*(?:'|\Z))"
 
 # A value is a quoted string (backslash escapes allowed), a flat array of
 # scalars, or an unquoted word. An unquoted value can't start with `{` or `[`,
