@@ -179,6 +179,24 @@ class TestScrubRegressions:
         assert out is not None
         assert "abc123def456" not in out
 
+    def test_bare_bearer_token_is_redacted(self) -> None:
+        # #214: no key precedes the credential.
+        out = scrub_logs("ERROR: Bearer eyJhbGciOiJIUzI1NiJ9.abc rejected")
+        assert out is not None
+        assert "eyJhbGciOiJIUzI1NiJ9.abc" not in out
+        assert "Bearer [REDACTED]" in out
+        assert out.endswith("rejected")
+
+    def test_bare_bearer_lowercase_and_opaque_token(self) -> None:
+        out = scrub_logs("call failed: bearer AbC123xYz987 rejected")
+        assert out is not None
+        assert "AbC123xYz987" not in out
+
+    def test_bare_bearer_in_running_prose(self) -> None:
+        out = scrub_logs("upstream said Bearer tok_visit-42 has expired")
+        assert out is not None
+        assert "tok_visit-42" not in out
+
     def test_truncated_value_with_trailing_backslash(self) -> None:
         out = scrub_logs('{"password": "abc\\')
         assert out is not None

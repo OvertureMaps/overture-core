@@ -33,6 +33,20 @@ _KV_VALUE = (
     rf"(?:{_QUOTED}|(?i:basic|bearer)[ \t]+[^\s,}}\]\"']+|[^\s{{\[,}}\]][^\s,}}\]]*)"
 )
 
+# Bare `Bearer <token>` anywhere in text (#214): a token need not follow a
+# key (`Authorization:`) to leak — e.g. `ERROR: Bearer eyJ… rejected`. The
+# old tf-data-platform copy redacted both forms. Scheme word is kept so the
+# log line stays readable; only the credential is replaced. The follower
+# must look token-shaped (length + digit/separator/JWT dots) so prose like
+# "the bearer of results is fine" passes through untouched.
+_BARE_BEARER_RE = re.compile(r"(?i)\b(Bearer[ \t]+)([A-Za-z0-9\-._~+/]{8,}={0,2})")
+
+
+def _looks_like_token(candidate: str) -> bool:
+    return any(ch.isdigit() for ch in candidate) or any(
+        ch in ".-_+/=" for ch in candidate
+    )
+
 # Order matters: PEM and bearer blocks run before key/value, which would
 # otherwise consume their markers.
 _SECRET_PATTERNS = [
@@ -117,6 +131,10 @@ def scrub_logs(text: str | None) -> str | None:
     result = text
     for pattern in _SECRET_PATTERNS:
         result = pattern.sub(REDACTED, result)
+    result = _BARE_BEARER_RE.sub(
+        lambda m: f"{m.group(1)}{REDACTED}" if _looks_like_token(m.group(2)) else m.group(0),
+        result,
+    )
     result = _redact_containers(result)
     return _SECRET_KV_RE.sub(REDACTED, result)
 
