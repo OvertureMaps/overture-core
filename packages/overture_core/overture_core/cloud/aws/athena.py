@@ -11,17 +11,43 @@ client when it is omitted.
 
 from __future__ import annotations
 
-import os
+import re
 from typing import TYPE_CHECKING, Any
 
 import boto3
 
+from overture_core.cloud.aws.core import get_region
+
 if TYPE_CHECKING:
     import pyarrow as pa
+
+_IDENTIFIER = re.compile(r"[A-Za-z0-9_]+")
 
 
 def _s3_client(client: Any) -> Any:
     return client if client is not None else boto3.client("s3")
+
+
+def _dir_prefix(prefix: str) -> str:
+    """Return *prefix* as a directory prefix: ``""`` stays empty, else ends in ``/``."""
+    stripped = prefix.rstrip("/")
+    return f"{stripped}/" if stripped else ""
+
+
+def _check_identifier(name: str, label: str) -> None:
+    if not _IDENTIFIER.fullmatch(name):
+        raise ValueError(
+            f"{label} {name!r} must contain only letters, digits and underscores"
+        )
+
+
+def _escape_backticks(name: str) -> str:
+    return name.replace("`", "``")
+
+
+def _sql_string(value: str) -> str:
+    """Quote *value* as an Athena string literal, doubling embedded quotes."""
+    return "'" + value.replace("'", "''") + "'"
 
 
 def arrow_type_to_athena(dtype: pa.DataType) -> str:
@@ -37,6 +63,10 @@ def arrow_type_to_athena(dtype: pa.DataType) -> str:
         return "int"
     if pa.types.is_int64(dtype):
         return "bigint"
+    if pa.types.is_uint64(dtype):
+        raise ValueError(
+            "uint64 has no signed Athena type; cast the column before writing"
+        )
     if pa.types.is_unsigned_integer(dtype):
         return "bigint"
     if pa.types.is_float16(dtype) or pa.types.is_float32(dtype):
@@ -48,6 +78,10 @@ def arrow_type_to_athena(dtype: pa.DataType) -> str:
     if pa.types.is_binary(dtype) or pa.types.is_large_binary(dtype):
         return "binary"
     if pa.types.is_decimal(dtype):
+        if dtype.precision > 38:
+            raise ValueError(
+                f"decimal precision {dtype.precision} exceeds Athena's maximum of 38"
+            )
         return f"decimal({dtype.precision}, {dtype.scale})"
     if pa.types.is_timestamp(dtype):
         return "timestamp"
@@ -74,7 +108,7 @@ def extract_partition_columns(prefix: str, key: str) -> list[str]:
     Only the directories between *prefix* and the file name are read, and
     each name is listed once, in path order.
     """
-    relative = key[len(prefix.rstrip("/") + "/") :]
+    relative = key[len(_dir_prefix(prefix)) :]
     parts = relative.split("/")[:-1]  # drop file name
     columns: list[str] = []
     for part in parts:
@@ -99,9 +133,13 @@ def generate_create_table_ddl(
     ``string`` partition keys.
     """
     partition_set = set(partition_columns)
+    _check_identifier(database, "database")
+    _check_identifier(table_name, "table name")
+    for col in partition_columns:
+        _check_identifier(col, "partition column")
 
     data_cols = [
-        f"    `{field.name}` {arrow_type_to_athena(field.type)}"
+        f"    `{_escape_backticks(field.name)}` {arrow_type_to_athena(field.type)}"
         for field in schema
         if field.name not in partition_set
     ]
@@ -124,7 +162,7 @@ def generate_create_table_ddl(
     ddl_parts += [
         "ROW FORMAT SERDE 'org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe'",
         "STORED AS PARQUET",
-        f"LOCATION '{location}'",
+        f"LOCATION {_sql_string(location)}",
     ]
 
     return "\n".join(ddl_parts)
@@ -138,12 +176,20 @@ def generate_batch_add_partition_ddl(
     """Build an ``ALTER TABLE ... ADD PARTITION`` statement for several partitions.
 
     Identifiers are unquoted so Athena routes the statement through the Hive
-    parser.
+    parser, so they must be plain letters, digits and underscores. Partition
+    values and locations are quoted as string literals.
+
+    Raises:
+        ValueError: If an identifier is not plain, or a partition key is not.
     """
+    _check_identifier(database, "database")
+    _check_identifier(table_name, "table name")
     clauses = []
     for partition_values, location in partitions:
-        spec = ", ".join(f"{k}='{v}'" for k, v in partition_values.items())
-        clauses.append(f"PARTITION ({spec}) LOCATION '{location}'")
+        for key in partition_values:
+            _check_identifier(key, "partition column")
+        spec = ", ".join(f"{k}={_sql_string(v)}" for k, v in partition_values.items())
+        clauses.append(f"PARTITION ({spec}) LOCATION {_sql_string(location)}")
     return f"ALTER TABLE {database}.{table_name}\nADD\n" + "\n".join(clauses)
 
 
@@ -151,7 +197,7 @@ def _build_s3_filesystem(region: str | None = None) -> Any:
     """Return a PyArrow S3FileSystem that uses boto3's credentials."""
     from pyarrow import fs as pa_fs
 
-    region = region or os.environ.get("AWS_REGION", "us-west-2")
+    region = region or get_region()
     session = boto3.Session(region_name=region)
     creds = session.get_credentials()
     if creds is None:
@@ -172,7 +218,7 @@ def find_parquet_key(bucket: str, prefix: str, *, client: Any = None) -> str:
         FileNotFoundError: If there is no Parquet file under *prefix*.
     """
     paginator = _s3_client(client).get_paginator("list_objects_v2")
-    normalized = prefix.rstrip("/") + "/"
+    normalized = _dir_prefix(prefix)
     for page in paginator.paginate(Bucket=bucket, Prefix=normalized):
         for obj in page.get("Contents", []):
             if obj["Key"].endswith(".parquet"):
@@ -187,7 +233,7 @@ def _find_one_parquet_per_dir(bucket: str, prefix: str, client: Any) -> list[str
     sampling one file per leaf rather than listing every object.
     """
     paginator = client.get_paginator("list_objects_v2")
-    normalized = prefix.rstrip("/") + "/"
+    normalized = _dir_prefix(prefix)
     keys: list[str] = []
     stack = [normalized]
     while stack:
@@ -201,7 +247,9 @@ def _find_one_parquet_per_dir(bucket: str, prefix: str, client: Any) -> list[str
                         sampled = True
                         break
             for cp in page.get("CommonPrefixes", []):
-                stack.append(str(cp["Prefix"]))
+                child = str(cp["Prefix"])
+                if not child.rstrip("/").split("/")[-1].startswith("."):
+                    stack.append(child)
     if not keys:
         raise FileNotFoundError(f"No parquet files found under s3://{bucket}/{prefix}")
     return keys
@@ -209,6 +257,10 @@ def _find_one_parquet_per_dir(bucket: str, prefix: str, client: Any) -> list[str
 
 def sample_parquet_schema(bucket: str, prefix: str, *, client: Any = None) -> pa.Schema:
     """Return the union schema of one Parquet file per leaf directory under *prefix*.
+
+    *client* lists the files. The files are read through pyarrow's own S3
+    filesystem, which uses boto3's default credentials and the region from
+    `get_region`, so it can't read with a client's credentials.
 
     Raises:
         FileNotFoundError: If there is no Parquet file under *prefix*.
@@ -233,42 +285,48 @@ def _discover_partition_paths(
     """Recursively find S3 Hive partition paths under *prefix*.
 
     A path counts when it holds files directly, has at least *min_depth*
-    ``key=value`` segments, and has no subdirectories of its own. Hidden
-    directories (names starting with ``.``) are skipped.
+    ``key=value`` segments, and has no visible subdirectories. Hidden
+    directories (names starting with ``.``) are skipped and don't count as
+    subdirectories. The whole listing is read before deciding, so a
+    directory's files and subdirectories are judged together across pages.
     """
     if _current_depth >= max_depth:
         return set()
-    prefix = prefix.rstrip("/") + "/"
+    prefix = _dir_prefix(prefix)
     paginator = s3_client.get_paginator("list_objects_v2")
     found: set[str] = set()
+    subdirs: list[str] = []
+    has_files = False
 
     for page in paginator.paginate(Bucket=bucket, Prefix=prefix, Delimiter="/"):
         for cp in page.get("CommonPrefixes", []):
             subprefix = cp["Prefix"]
             dir_name = subprefix.rstrip("/").split("/")[-1]
-            if dir_name.startswith("."):
-                continue
-            found |= _discover_partition_paths(
-                s3_client,
-                bucket,
-                subprefix,
-                min_depth,
-                max_depth=max_depth,
-                _current_depth=_current_depth + 1,
-            )
+            if not dir_name.startswith("."):
+                subdirs.append(subprefix)
+        if page.get("Contents"):
+            has_files = True
 
-        if not page.get("CommonPrefixes"):
-            has_files = bool(page.get("Contents"))
-            partition_depth = prefix.count("=")
-            if has_files and partition_depth >= min_depth:
-                found.add(prefix)
+    for subprefix in subdirs:
+        found |= _discover_partition_paths(
+            s3_client,
+            bucket,
+            subprefix,
+            min_depth,
+            max_depth=max_depth,
+            _current_depth=_current_depth + 1,
+        )
+
+    partition_depth = prefix.count("=")
+    if has_files and not subdirs and partition_depth >= min_depth:
+        found.add(prefix)
 
     return found
 
 
 def _extract_partition_spec(path: str, base: str) -> tuple[list[tuple[str, str]], str]:
     """Return the ``key=value`` pairs of *path* relative to *base*, first value per key."""
-    base = base.rstrip("/") + "/"
+    base = _dir_prefix(base)
     relative = path[len(base) :].strip("/")
     segments = relative.split("/") if relative else []
     seen: dict[str, str] = {}
@@ -313,6 +371,11 @@ def discover_existing_partitions(
         if set(partition_dict.keys()) == allowed:
             s3_location = f"s3://{bucket}/{path.rstrip('/')}"
             result.append((partition_dict, s3_location))
+    if len({tuple(sorted(values.items())) for values, _ in result}) != len(result):
+        raise ValueError(
+            f"Partition values under s3://{bucket}/{key_prefix} are not unique for "
+            f"{partition_columns}; choose the columns that identify each location"
+        )
     return result
 
 
@@ -323,7 +386,7 @@ def find_parquet_children(bucket: str, prefix: str, *, client: Any = None) -> li
     """
     s3 = _s3_client(client)
     paginator = s3.get_paginator("list_objects_v2")
-    normalized = prefix.rstrip("/") + "/"
+    normalized = _dir_prefix(prefix)
     children: list[str] = []
 
     for page in paginator.paginate(Bucket=bucket, Prefix=normalized, Delimiter="/"):
@@ -333,9 +396,7 @@ def find_parquet_children(bucket: str, prefix: str, *, client: Any = None) -> li
             if dir_name.startswith("."):
                 continue
             has_parquet = False
-            for child_page in paginator.paginate(
-                Bucket=bucket, Prefix=child_prefix, PaginationConfig={"MaxItems": 50}
-            ):
+            for child_page in paginator.paginate(Bucket=bucket, Prefix=child_prefix):
                 if any(
                     obj["Key"].endswith(".parquet")
                     for obj in child_page.get("Contents", [])

@@ -97,3 +97,47 @@ class TestScrubConfig:
 
     def test_tuples_become_lists(self) -> None:
         assert scrub_config(("a", ("b",))) == ["a", ["b"]]
+
+
+class TestScrubRegressions:
+    def test_secret_key_name(self) -> None:
+        out = scrub_logs("SECRET_KEY=supersecretvalue")
+        assert out is not None
+        assert "supersecretvalue" not in out
+
+    def test_nested_password_in_object_is_redacted(self) -> None:
+        out = scrub_logs('{"credentials": {"password": "hunter2"}}')
+        assert out is not None
+        assert "hunter2" not in out
+
+    def test_escaped_quote_does_not_end_the_secret(self) -> None:
+        out = scrub_logs('{"password": "prefix\\"SECRET_TAIL"}')
+        assert out is not None
+        assert "SECRET_TAIL" not in out
+
+    def test_url_userinfo_is_redacted(self) -> None:
+        out = scrub_logs("https://aws:tok123@domain.d.codeartifact.example/maven/x")
+        assert out is not None
+        assert "tok123" not in out
+        assert "@domain.d.codeartifact" in out
+
+    def test_github_fine_grained_pat(self) -> None:
+        token = "github_pat_" + "A" * 30
+        out = scrub_logs(f"using {token}")
+        assert out is not None
+        assert token not in out
+
+    def test_bearer_after_key_is_redacted(self) -> None:
+        out = scrub_logs("token=Bearer abc123")
+        assert out is not None
+        assert "abc123" not in out
+
+    def test_pem_after_key_is_redacted(self) -> None:
+        pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----"
+        out = scrub_logs(f"private_key={pem}")
+        assert out is not None
+        assert "MIIEowIBAAKCAQEA" not in out
+
+    def test_key_value_separator_does_not_cross_lines(self) -> None:
+        lines = ["Loading credentials:", "Found 3 profiles"]
+        assert scrub_lines(lines) == lines

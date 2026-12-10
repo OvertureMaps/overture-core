@@ -12,26 +12,33 @@ import re
 REDACTED = "[REDACTED]"
 
 _SECRET_KEY = (
-    r"(?:aws_secret_access_key|aws_session_token|passw(?:or)?d|secret|token|"
-    r"api_?key|private_key|credentials?)"
+    r"(?:aws_secret_access_key|aws_session_token|passw(?:or)?d|secret(?:_key)?|"
+    r"token|api_?key|private_key|credentials?)"
 )
 
-# Patterns that look like secrets, tokens, or keys.
+# A value is a double- or single-quoted string (backslash escapes allowed) or
+# an unquoted word. An unquoted value can't start with `{` or `[`, so a nested
+# object is left for its own keys to match.
+_KV_VALUE = r"(?:\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|[^\s{\[,}\]][^\s,}\]]*)"
+
+# Order matters: PEM and bearer blocks run before key/value, which would
+# otherwise consume their markers.
 _SECRET_PATTERNS = [
-    # key=value / key: value, including JSON-style quoted keys and values:
-    # password=hunter2, "token": "abc", 'api_key': 'x'
-    re.compile(
-        rf"(?i)[\"']?{_SECRET_KEY}[\"']?\s*[=:]\s*(?:\"[^\"\n]*\"|'[^'\n]*'|\S+)"
-    ),
-    re.compile(r"AKIA[0-9A-Z]{16}"),  # AWS access key ID
-    re.compile(r"(?i)bearer\s+[a-zA-Z0-9\-._~+/]+=*"),  # Authorization bearer tokens
-    re.compile(r"ghp_[a-zA-Z0-9]{36}"),  # GitHub PATs
-    re.compile(r"ghs_[a-zA-Z0-9]{36}"),  # GitHub App tokens
     # PEM private keys. An unterminated block (tail cut mid-key) redacts to
     # the end of the text.
     re.compile(
         r"-----BEGIN[^\n]*PRIVATE KEY-----[\s\S]*?(?:-----END[^\n]*PRIVATE KEY-----|\Z)"
     ),
+    re.compile(r"(?i)bearer[ \t]+[a-zA-Z0-9\-._~+/]+=*"),  # Authorization bearer tokens
+    re.compile(r"AKIA[0-9A-Z]{16}"),  # AWS access key ID
+    re.compile(r"ghp_[a-zA-Z0-9]{36}"),  # GitHub PATs
+    re.compile(r"ghs_[a-zA-Z0-9]{36}"),  # GitHub App tokens
+    re.compile(r"github_pat_[a-zA-Z0-9_]{22,}"),  # GitHub fine-grained PATs
+    # user:password in a URL, e.g. https://aws:<token>@host/...
+    re.compile(r"(?<=://)[^\s/@:]+:[^\s/@]+(?=@)"),
+    # key=value / key: value, including JSON-style quoted keys and values:
+    # password=hunter2, "token": "abc", 'api_key': 'x'
+    re.compile(rf"(?i)[\"']?{_SECRET_KEY}[\"']?[ \t]*[=:][ \t]*{_KV_VALUE}"),
 ]
 
 # Configuration keys whose value is a secret whatever it looks like.

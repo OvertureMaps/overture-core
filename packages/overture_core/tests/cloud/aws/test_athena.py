@@ -109,8 +109,9 @@ class TestS3Walks:
 
     def test_discover_existing_partitions_accepts_s3_uri(self, s3) -> None:
         found = discover_existing_partitions(
-            BUCKET, f"s3://{BUCKET}/root", ["run"], client=s3
+            BUCKET, f"s3://{BUCKET}/root", ["run", "theme"], client=s3
         )
+        assert len(found) == 3
         assert {values["run"] for values, _ in found} == {"r1", "r2"}
 
     def test_discover_existing_partitions_empty_without_columns(self, s3) -> None:
@@ -118,3 +119,44 @@ class TestS3Walks:
 
     def test_find_parquet_children_lists_dirs_with_parquet(self, s3) -> None:
         assert find_parquet_children(BUCKET, "root", client=s3) == ["run=r1", "run=r2"]
+
+    def test_empty_prefix_walks_the_bucket_root(self, s3) -> None:
+        assert find_parquet_children(BUCKET, "", client=s3) == ["other", "root"]
+        found = discover_existing_partitions(BUCKET, "", ["run", "theme"], client=s3)
+        assert len(found) == 3
+        assert {values["run"] for values, _ in found} == {"r1", "r2"}
+
+    def test_overlapping_leaves_raise(self, s3) -> None:
+        with pytest.raises(ValueError, match="not unique"):
+            discover_existing_partitions(BUCKET, "root", ["run"], client=s3)
+
+
+class TestSqlEscaping:
+    def test_partition_values_and_location_are_quoted(self) -> None:
+        ddl = generate_batch_add_partition_ddl(
+            "db", "t", [({"theme": "O'Brien"}, "s3://bkt/it's")]
+        )
+        assert ddl.endswith("PARTITION (theme='O''Brien') LOCATION 's3://bkt/it''s'")
+
+    def test_identifiers_must_be_plain(self) -> None:
+        with pytest.raises(ValueError, match="table name"):
+            generate_batch_add_partition_ddl(
+                "db", "my table", [({"run": "r"}, "s3://x")]
+            )
+        with pytest.raises(ValueError, match="partition column"):
+            generate_create_table_ddl(
+                "db", "t", pa.schema([("a", pa.string())]), "s3://x", ["bad-key"]
+            )
+
+
+class TestUnsupportedTypes:
+    def test_uint64_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match="uint64"):
+            arrow_type_to_athena(pa.uint64())
+
+    def test_uint32_fits_bigint(self) -> None:
+        assert arrow_type_to_athena(pa.uint32()) == "bigint"
+
+    def test_decimal_precision_over_38_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match="maximum of 38"):
+            arrow_type_to_athena(pa.decimal256(40, 2))
