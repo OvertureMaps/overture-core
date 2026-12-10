@@ -365,7 +365,7 @@ def discover_existing_partitions(
     paths = _discover_partition_paths(s3, bucket, key_prefix, min_depth=min_depth)
     allowed = set(partition_columns)
     result: list[tuple[dict[str, str], str]] = []
-    for path in paths:
+    for path in sorted(paths):
         pairs, _ = _extract_partition_spec(path, key_prefix)
         partition_dict = {k: v for k, v in pairs if k in allowed}
         if set(partition_dict.keys()) == allowed:

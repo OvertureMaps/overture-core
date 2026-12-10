@@ -159,6 +159,11 @@ class TestScrubRegressions:
         assert out is not None
         assert "example-secret" not in out
 
+    def test_temporary_asia_access_key_id(self) -> None:
+        out = scrub_logs("key ASIAABCDEFGHIJKLMNOP in use")
+        assert out is not None
+        assert "ASIAABCDEFGHIJKLMNOP" not in out
+
     def test_truncated_quoted_secret_is_redacted_to_end(self) -> None:
         out = scrub_logs('{"password": "prefix SECRET_TAIL')
         assert out is not None

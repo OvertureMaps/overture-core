@@ -36,7 +36,9 @@ _SECRET_PATTERNS = [
         r"-----BEGIN[^\n]*PRIVATE KEY-----[\s\S]*?(?:-----END[^\n]*PRIVATE KEY-----|\Z)"
     ),
     re.compile(r"(?i)bearer[ \t]+[a-zA-Z0-9\-._~+/]+=*"),  # Authorization bearer tokens
-    re.compile(r"AKIA[0-9A-Z]{16}"),  # AWS access key ID
+    re.compile(
+        r"(?:AKIA|ASIA)[0-9A-Z]{16}"
+    ),  # AWS access key ID (long-lived or temporary)
     re.compile(r"ghp_[a-zA-Z0-9]{36}"),  # GitHub PATs
     re.compile(r"ghs_[a-zA-Z0-9]{36}"),  # GitHub App tokens
     re.compile(r"github_pat_[a-zA-Z0-9_]{22,}"),  # GitHub fine-grained PATs
