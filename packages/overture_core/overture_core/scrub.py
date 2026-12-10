@@ -41,10 +41,6 @@ _SECRET_PATTERNS = [
     re.compile(
         r"-----BEGIN[^\n]*PRIVATE KEY-----[\s\S]*?(?:-----END[^\n]*PRIVATE KEY-----|\Z)"
     ),
-    re.compile(r"(?i)bearer[ \t]+[a-zA-Z0-9\-._~+/]+=*"),  # Authorization bearer tokens
-    re.compile(
-        r"(?i)basic[ \t]+[a-zA-Z0-9+/]{8,}=*"
-    ),  # Authorization basic credentials
     re.compile(
         r"(?:AKIA|ASIA)[0-9A-Z]{16}"
     ),  # AWS access key ID (long-lived or temporary)

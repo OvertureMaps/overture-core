@@ -170,6 +170,15 @@ class TestScrubRegressions:
         assert "SECRET_TAIL" not in out
         assert "prefix" not in out
 
+    def test_plain_prose_with_basic_and_bearer_is_kept(self) -> None:
+        text = "Running basic validation checks; the bearer of results is fine"
+        assert scrub_logs(text) == text
+
+    def test_authorization_header_bearer_is_redacted(self) -> None:
+        out = scrub_logs("Authorization: Bearer abc123def456")
+        assert out is not None
+        assert "abc123def456" not in out
+
     def test_truncated_value_with_trailing_backslash(self) -> None:
         out = scrub_logs('{"password": "abc\\')
         assert out is not None
