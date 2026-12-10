@@ -133,10 +133,22 @@ class TestScrubRegressions:
         assert "abc123" not in out
 
     def test_pem_after_key_is_redacted(self) -> None:
-        pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----"
-        out = scrub_logs(f"private_key={pem}")
+        out = scrub_logs(f"private_key={PEM}")
         assert out is not None
         assert "MIIEowIBAAKCAQEA" not in out
+
+    def test_scalar_array_under_secret_key_is_redacted(self) -> None:
+        out = scrub_logs('{"credentials": ["secret-one", "secret-two"], "n": 1}')
+        assert out is not None
+        assert "secret-one" not in out
+        assert "secret-two" not in out
+        assert '"n": 1' in out
+
+    def test_array_of_objects_redacts_nested_secret_keys(self) -> None:
+        out = scrub_logs('{"credentials": [{"password": "hunter2"}], "n": 1}')
+        assert out is not None
+        assert "hunter2" not in out
+        assert '"n": 1' in out
 
     def test_key_value_separator_does_not_cross_lines(self) -> None:
         lines = ["Loading credentials:", "Found 3 profiles"]

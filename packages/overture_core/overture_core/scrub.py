@@ -16,10 +16,14 @@ _SECRET_KEY = (
     r"token|api_?key|private_key|credentials?)"
 )
 
-# A value is a double- or single-quoted string (backslash escapes allowed) or
-# an unquoted word. An unquoted value can't start with `{` or `[`, so a nested
-# object is left for its own keys to match.
-_KV_VALUE = r"(?:\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|[^\s{\[,}\]][^\s,}\]]*)"
+_QUOTED = r"(?:\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*')"
+
+# A value is a quoted string (backslash escapes allowed), a flat array of
+# scalars, or an unquoted word. An unquoted value can't start with `{` or `[`,
+# so a nested object or array of objects is left for its own keys to match.
+_KV_VALUE = (
+    rf"(?:{_QUOTED}|\[(?:{_QUOTED}|[^\[\]{{}}\"'])*\]|[^\s{{\[,}}\]][^\s,}}\]]*)"
+)
 
 # Order matters: PEM and bearer blocks run before key/value, which would
 # otherwise consume their markers.
