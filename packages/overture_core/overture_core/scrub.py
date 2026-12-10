@@ -12,19 +12,21 @@ import re
 REDACTED = "[REDACTED]"
 
 _SECRET_KEY = (
-    r"(?:aws_secret_access_key|secret_?access_?key|aws_session_token|"
-    r"passw(?:or)?d|secret(?:_key)?|token|api_?key|private_key|credentials?)"
+    r"(?:authorization|(?:aws[-_]?)?secret[-_]?access[-_]?key|"
+    r"aws[-_]?session[-_]?token|passw(?:or)?d|secret[-_]?key|secret|token|"
+    r"api[-_]?key|private[-_]?key|credentials?)"
 )
 
 # A quoted string runs to its closing quote, or to end of input when it is
-# unterminated (a truncated log). A trailing lone backslash is part of it.
-_QUOTED = r"(?:\"(?:\\[\s\S]?|[^\"\\])*(?:\"|\Z)|'(?:\\[\s\S]?|[^'\\])*(?:'|\Z))"
+# unterminated (a truncated log). Each character is matched by exactly one
+# alternative, so the match is linear. A lone backslash at end of input is
+# part of the string.
+_QUOTED = r"(?:\"(?:\\[\s\S]|[^\"\\])*(?:\"|\\?\Z)|'(?:\\[\s\S]|[^'\\])*(?:'|\\?\Z))"
 
-# A value is a quoted string (backslash escapes allowed), a flat array of
-# scalars, or an unquoted word. An unquoted value can't start with `{` or `[`,
-# so a nested object or array of objects is left for its own keys to match.
+# A scalar value: a quoted string, a Basic or Bearer credential, or an unquoted
+# word. Objects and arrays are handled by `_redact_containers`.
 _KV_VALUE = (
-    rf"(?:{_QUOTED}|\[(?:{_QUOTED}|[^\[\]{{}}\"'])*\]|[^\s{{\[,}}\]][^\s,}}\]]*)"
+    rf"(?:{_QUOTED}|(?i:basic|bearer)[ \t]+[^\s,}}\]\"']+|[^\s{{\[,}}\]][^\s,}}\]]*)"
 )
 
 # Order matters: PEM and bearer blocks run before key/value, which would
@@ -37,20 +39,75 @@ _SECRET_PATTERNS = [
     ),
     re.compile(r"(?i)bearer[ \t]+[a-zA-Z0-9\-._~+/]+=*"),  # Authorization bearer tokens
     re.compile(
+        r"(?i)basic[ \t]+[a-zA-Z0-9+/]{8,}=*"
+    ),  # Authorization basic credentials
+    re.compile(
         r"(?:AKIA|ASIA)[0-9A-Z]{16}"
     ),  # AWS access key ID (long-lived or temporary)
-    re.compile(r"ghp_[a-zA-Z0-9]{36}"),  # GitHub PATs
-    re.compile(r"ghs_[a-zA-Z0-9]{36}"),  # GitHub App tokens
+    re.compile(
+        r"gh[pousr]_[a-zA-Z0-9]{36,}"
+    ),  # GitHub PATs, OAuth, app and refresh tokens
     re.compile(r"github_pat_[a-zA-Z0-9_]{22,}"),  # GitHub fine-grained PATs
     # user:password in a URL, e.g. https://aws:<token>@host/...
     re.compile(r"(?<=://)[^\s/@:]+:[^\s/@]+(?=@)"),
-    # key=value / key: value, including JSON-style quoted keys and values:
-    # password=hunter2, "token": "abc", 'api_key': 'x'
-    re.compile(rf"(?i)[\"']?{_SECRET_KEY}[\"']?[ \t]*[=:][ \t]*{_KV_VALUE}"),
 ]
+
+# A secret key whose value is an object or array. The bracket after the
+# separator is found in Python so the whole container is redacted at any depth.
+_SECRET_CONTAINER_RE = re.compile(
+    rf"(?i)[\"']?{_SECRET_KEY}[\"']?[ \t]*[=:][ \t]*(?=[\[{{])"
+)
+
+# key=value / key: value, including JSON-style quoted keys and values:
+# password=hunter2, "token": "abc", 'api_key': 'x'
+_SECRET_KV_RE = re.compile(rf"(?i)[\"']?{_SECRET_KEY}[\"']?[ \t]*[=:][ \t]*{_KV_VALUE}")
 
 # Configuration keys whose value is a secret whatever it looks like.
 _SECRET_KEY_NAME_RE = re.compile(rf"(?i){_SECRET_KEY}")
+
+
+def _container_end(text: str, start: int) -> int:
+    """Return the index just past the object or array opening at *start*.
+
+    Quoted strings are skipped, so brackets inside them don't count. An
+    unclosed container runs to end of input.
+    """
+    depth = 0
+    quote: str | None = None
+    i = start
+    while i < len(text):
+        char = text[i]
+        if quote is not None:
+            if char == "\\":
+                i += 2
+                continue
+            if char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+        elif char in "[{":
+            depth += 1
+        elif char in "]}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return len(text)
+
+
+def _redact_containers(text: str) -> str:
+    """Redact the object or array under each secret key, keeping the key."""
+    parts: list[str] = []
+    pos = 0
+    for match in _SECRET_CONTAINER_RE.finditer(text):
+        if match.start() < pos:
+            continue
+        end = _container_end(text, match.end())
+        parts.append(text[pos : match.end()])
+        parts.append(REDACTED)
+        pos = end
+    parts.append(text[pos:])
+    return "".join(parts)
 
 
 def scrub_logs(text: str | None) -> str | None:
@@ -60,7 +117,8 @@ def scrub_logs(text: str | None) -> str | None:
     result = text
     for pattern in _SECRET_PATTERNS:
         result = pattern.sub(REDACTED, result)
-    return result
+    result = _redact_containers(result)
+    return _SECRET_KV_RE.sub(REDACTED, result)
 
 
 def scrub_lines(lines: list[str]) -> list[str]:

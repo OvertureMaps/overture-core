@@ -174,3 +174,54 @@ class TestScrubRegressions:
         out = scrub_logs('{"password": "abc\\')
         assert out is not None
         assert "abc" not in out
+
+    def test_plain_authorization_header_is_redacted(self) -> None:
+        out = scrub_logs("Authorization: sk-live-abc123456")
+        assert out is not None
+        assert "sk-live-abc123456" not in out
+
+    def test_hyphenated_api_key_header_is_redacted(self) -> None:
+        out = scrub_logs("api-key: abc123456789")
+        assert out is not None
+        assert "abc123456789" not in out
+
+    def test_basic_authorization_is_redacted(self) -> None:
+        out = scrub_logs("Authorization: Basic dXNlcjpwYXNz")
+        assert out is not None
+        assert "dXNlcjpwYXNz" not in out
+
+    def test_secret_key_object_value_is_redacted(self) -> None:
+        out = scrub_logs('{"credentials": {"value": "hunter2"}}')
+        assert out is not None
+        assert "hunter2" not in out
+
+    def test_secret_key_nested_array_is_redacted(self) -> None:
+        out = scrub_logs('{"credentials": [["secret-one"]]}')
+        assert out is not None
+        assert "secret-one" not in out
+
+    def test_truncated_array_under_secret_key_is_redacted(self) -> None:
+        out = scrub_logs('{"credentials": ["sensitive-value"')
+        assert out is not None
+        assert "sensitive-value" not in out
+
+    def test_secret_key_container_redacts_any_depth(self) -> None:
+        out = scrub_logs('{"credentials": {"a": {"b": {"c": "deep-secret"}}}}')
+        assert out is not None
+        assert "deep-secret" not in out
+        assert out.endswith("}")
+
+    def test_gh_oauth_and_refresh_tokens(self) -> None:
+        for prefix in ("gho_", "ghu_", "ghr_"):
+            token = prefix + "A" * 40
+            out = scrub_logs(f"token {token} used")
+            assert out is not None
+            assert token not in out
+
+    def test_container_scan_is_linear_on_truncated_input(self) -> None:
+        import time
+
+        text = '{"credentials": [' + '"x\\' * 20000
+        start = time.perf_counter()
+        scrub_logs(text)
+        assert time.perf_counter() - start < 1.0
