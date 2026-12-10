@@ -60,8 +60,12 @@ def _uuid_from_digest_hex_sql(digest_hex_sql: str, version: str) -> str:
 
 
 def _digest_hex_sql(
-    algorithm: str, namespace: uuid.UUID, name_sql: str, engine: str
+    algorithm: str, namespace: uuid.UUID | None, name_sql: str, engine: str
 ) -> str:
+    if namespace is None:
+        if engine == "spark":
+            return f"lower({algorithm}(encode({name_sql}, 'UTF-8')))"
+        return f"lower(to_hex({algorithm}(to_utf8({name_sql}))))"
     namespace_hex = namespace.hex
     if engine == "spark":
         return f"lower({algorithm}(unhex('{namespace_hex}') || encode({name_sql}, 'UTF-8')))"
@@ -69,15 +73,16 @@ def _digest_hex_sql(
 
 
 def generate_uuid3_sql(
-    namespace: uuid.UUID, name_sql: str, *, engine: str = "spark"
+    namespace: uuid.UUID | None, name_sql: str, *, engine: str = "spark"
 ) -> str:
     """Build a SQL expression equivalent to `generate_uuid3(namespace, name_sql)`.
 
-    `namespace` is embedded as a literal; `name_sql` is any SQL expression
-    (column reference, literal, `concat(...)`, etc.) producing the string to
-    hash. Raises ValueError for an unsupported `engine`. See
-    `TestSparkDialectMatchesPython` in `tests/test_uuids_sql.py` for a
-    DuckDB-executed check against `generate_uuid3`'s actual output.
+    `namespace` is embedded as a literal, or omitted when `None` to hash only
+    the UTF-8 bytes of `name_sql` (matching Java's `UUID.nameUUIDFromBytes`).
+    `name_sql` is any SQL expression (column reference, literal, `concat(...)`,
+    etc.) producing the string to hash. Raises ValueError for an unsupported
+    `engine`. See `TestSparkDialectMatchesPython` in `tests/test_uuids_sql.py`
+    for a DuckDB-executed check against `generate_uuid3`'s actual output.
     """
     _check_engine(engine)
     return _uuid_from_digest_hex_sql(
