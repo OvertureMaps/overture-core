@@ -3,6 +3,10 @@
 Task logs, job output, run configuration, and agent prose can end up in chat,
 issue trackers, or stored JSON. Scrub them at collection and again at the
 posting boundary. Scrubbing is idempotent.
+
+This is best-effort pattern matching. It catches known token formats and
+common key names, and misses anything else. Don't use it as the primary
+defense for public output: keep secrets out of logs and posts at the source.
 """
 
 from __future__ import annotations
