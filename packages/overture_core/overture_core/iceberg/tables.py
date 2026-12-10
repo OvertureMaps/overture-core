@@ -5,6 +5,7 @@ logical name and a developer namespace into the catalog, database and table
 identifiers, so no caller re-implements the namespacing rule.
 """
 
+import os
 import re
 import tomllib
 from dataclasses import dataclass
@@ -19,6 +20,8 @@ DevPrefix = Literal["table", "database", "none"]
 
 _FIELDS = frozenset({"catalog", "database", "table", "dev_prefix"})
 _IDENTIFIER = re.compile(r"\w+", re.ASCII)
+
+USER_PREFIX_ENV = "OVERTURE_USER_PREFIX"
 
 
 def _is_catalog(value: object) -> TypeGuard[CatalogAlias]:
@@ -146,3 +149,47 @@ def table_ref(name: str, namespace: str = "", **params: str) -> TableRef:
     elif namespace and spec.dev_prefix == "database":
         database = f"{namespace}_{database}"
     return TableRef(spec.catalog, database, table)
+
+
+def user_prefix() -> str:
+    """Return the developer prefix from the environment, or ``""`` in prod.
+
+    Reads ``OVERTURE_USER_PREFIX`` (``USER_PREFIX_ENV``) at call time. The
+    variable is set only on developer machines and unset in staging and prod,
+    where the prefix is ``""``. Use the value to build resource names such as
+    S3 key prefixes and database names. Never branch on it to tell prod from
+    dev.
+
+    This is the value ``table_ref`` takes as ``namespace``. It is not the
+    registry's ``dev_prefix`` setting, which says where a prefix goes in a
+    table identifier.
+
+    Raises:
+        ValueError: The variable is set to something other than letters,
+            digits and underscores.
+    """
+    value = os.environ.get(USER_PREFIX_ENV, "")
+    if value and not _IDENTIFIER.fullmatch(value):
+        raise ValueError(
+            f"{USER_PREFIX_ENV} {value!r} must contain only letters, digits "
+            "and underscores"
+        )
+    return value
+
+
+def user_table_ref(name: str, **params: str) -> TableRef:
+    """Resolve a registered table for the current user's prefix.
+
+    Equivalent to ``table_ref(name, user_prefix(), **params)``. Plain
+    ``table_ref`` keeps its ``namespace=""`` default and never reads the
+    environment, so callers that pass no namespace still resolve the
+    production table.
+
+    Args:
+        name: Logical table name from ``tables.toml``.
+        **params: Values for the entry's ``{placeholders}``, such as ``theme``.
+
+    Raises:
+        ValueError: As ``user_prefix`` and ``table_ref``.
+    """
+    return table_ref(name, user_prefix(), **params)
