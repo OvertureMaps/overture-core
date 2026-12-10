@@ -19,6 +19,7 @@ DevPrefix = Literal["table", "database", "none"]
 
 _FIELDS = frozenset({"catalog", "database", "table", "dev_prefix"})
 _IDENTIFIER = re.compile(r"\w+", re.ASCII)
+_NAMESPACE = re.compile(r"[\w-]+", re.ASCII)
 
 
 def _is_catalog(value: object) -> TypeGuard[CatalogAlias]:
@@ -113,15 +114,20 @@ def registered_table_names() -> tuple[str, ...]:
 def table_ref(name: str, namespace: str = "", **params: str) -> TableRef:
     """Resolve a registered table for a developer namespace.
 
+    Hyphens in *namespace* become underscores, because Iceberg and Glue table
+    names allow only letters, digits and underscores. ``jane-doe`` and
+    ``jane_doe`` therefore resolve to the same table.
+
     Args:
         name: Logical table name from ``tables.toml``.
-        namespace: Developer namespace. Empty resolves the production table.
+        namespace: Developer namespace, letters, digits, underscores and
+            hyphens. Empty resolves the production table.
         **params: Values for the entry's ``{placeholders}``, such as ``theme``.
 
     Raises:
         ValueError: *name* is not registered, *params* do not match the
-            entry's placeholders, or *namespace* or a param value is not made
-            of letters, digits and underscores.
+            entry's placeholders, *namespace* contains another character, or
+            a param value is not made of letters, digits and underscores.
     """
     spec = _registry().get(name)
     if spec is None:
@@ -133,11 +139,17 @@ def table_ref(name: str, namespace: str = "", **params: str) -> TableRef:
             f"Iceberg table {name!r} takes {sorted(spec.placeholders)}, "
             f"got {sorted(params)}"
         )
-    for label, value in {"namespace": namespace, **params}.items():
+    if namespace and not _NAMESPACE.fullmatch(namespace):
+        raise ValueError(
+            f"namespace {namespace!r} must contain only letters, digits, "
+            "underscores and hyphens"
+        )
+    for label, value in params.items():
         if value and not _IDENTIFIER.fullmatch(value):
             raise ValueError(
                 f"{label} {value!r} must contain only letters, digits and underscores"
             )
+    namespace = namespace.replace("-", "_")
 
     database = spec.database.format(**params)
     table = spec.table.format(**params)

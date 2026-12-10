@@ -115,17 +115,40 @@ def test_params_must_match_placeholders(name, params):
 
 
 @pytest.mark.parametrize(
-    ("namespace", "params", "label"),
+    ("namespace", "params", "label", "allowed"),
     [
-        ("dev.user", {}, "namespace"),
-        ("dev-user", {}, "namespace"),
-        ("", {"theme": "places.v2", "table_type": "place"}, "theme"),
+        ("dev.user", {}, "namespace", "letters, digits, underscores and hyphens"),
+        (
+            "",
+            {"theme": "places.v2", "table_type": "place"},
+            "theme",
+            "letters, digits and underscores",
+        ),
     ],
 )
-def test_rejects_non_identifier_inputs(namespace, params, label):
+def test_rejects_non_identifier_inputs(namespace, params, label, allowed):
     name = "corpus" if params else "embeddings"
-    with pytest.raises(ValueError, match=f"{label} .* letters, digits and underscores"):
+    with pytest.raises(ValueError, match=f"{label} .* {allowed}"):
         table_ref(name, namespace, **params)
+
+
+def test_empty_namespace_resolves_the_production_table():
+    assert table_ref("embeddings", "").qualified == "s3tables_catalog.embeddings.places"
+
+
+def test_namespace_hyphens_resolve_to_underscores():
+    assert table_ref("embeddings", "jane-doe").qualified == (
+        "s3tables_catalog.embeddings.jane_doe_places"
+    )
+    assert table_ref(
+        "corpus", "jane-doe", theme="places", table_type="place"
+    ).qualified == ("iceberg_catalog.jane_doe_corpus_places.place")
+    assert table_ref("embeddings", "jane-doe") == table_ref("embeddings", "jane_doe")
+
+
+def test_namespace_hyphens_do_not_loosen_placeholders():
+    with pytest.raises(ValueError, match="theme 'places-v2' must contain"):
+        table_ref("corpus", "jane-doe", theme="places-v2", table_type="place")
 
 
 def test_table_ref_is_frozen():
