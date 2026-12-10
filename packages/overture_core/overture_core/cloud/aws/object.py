@@ -434,6 +434,8 @@ def upload_from_url(
     read drops with exponential backoff. Permanent errors (such as 401, 403,
     404) fail immediately.
     """
+    if max_attempts < 1:
+        raise ValueError(f"max_attempts must be at least 1, got {max_attempts}")
     s3 = _s3(client)
     for attempt in range(max_attempts):
         try:

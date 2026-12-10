@@ -846,6 +846,23 @@ class TestUploadFileobjAndUrl:
         assert mock_get.call_count == 1
         mock_sleep.assert_not_called()
 
+    @pytest.mark.parametrize("max_attempts", [0, -1])
+    def test_upload_from_url_rejects_non_positive_max_attempts(self, max_attempts):
+        with (
+            patch("overture_core.cloud.aws.object.boto3.client") as mock_boto,
+            patch("overture_core.cloud.aws.object.requests.get") as mock_get,
+        ):
+            with pytest.raises(ValueError, match="max_attempts must be at least 1"):
+                upload_from_url(
+                    "https://example.com/a.jar",
+                    "bucket",
+                    "a.jar",
+                    max_attempts=max_attempts,
+                )
+
+        mock_boto.assert_not_called()
+        mock_get.assert_not_called()
+
 
 class TestExplicitClient:
     """A caller-supplied client is used instead of creating a new one."""
