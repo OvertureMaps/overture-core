@@ -4,12 +4,14 @@ import re
 
 import jinja2
 import pytest
+from shapely import wkt
 
 from overture_core.bbox import (
     BBOX_PARAM_PATTERN,
     BBOX_WKT_JINJA,
     bbox_wkt_jinja,
     validate_bbox,
+    wkb_bounds,
 )
 
 
@@ -106,3 +108,40 @@ class TestBboxWktJinja:
             dag_run={"conf": {"bbox": "1,2,3,4"}}
         )
         assert rendered == "POLYGON((1.0 2.0, 3.0 2.0, 3.0 4.0, 1.0 4.0, 1.0 2.0))"
+
+
+_POLYGON_WKB = wkt.loads(
+    "POLYGON ((108.2955068 -6.7302962, 108.2955399 -6.7302962, "
+    "108.2955399 -6.7299359, 108.2955068 -6.7299359, 108.2955068 -6.7302962))"
+).wkb
+_LINE_WKB = wkt.loads("LINESTRING (-20 65, 30 10)").wkb
+
+
+@pytest.mark.parametrize(
+    ("geometry", "expected"),
+    [
+        (_POLYGON_WKB, (108.2955068, 108.2955399, -6.7302962, -6.7299359)),
+        (_LINE_WKB, (-20.0, 30.0, 10.0, 65.0)),
+        (bytearray(_LINE_WKB), (-20.0, 30.0, 10.0, 65.0)),
+    ],
+    ids=["polygon", "line", "bytearray"],
+)
+def test_wkb_bounds_returns_xmin_xmax_ymin_ymax(geometry, expected):
+    assert wkb_bounds(geometry) == expected
+
+
+@pytest.mark.parametrize(
+    "geometry",
+    [
+        None,
+        b"",
+        b"\x00\x01\x02",
+        _LINE_WKB[:10],
+        wkt.loads("POLYGON EMPTY").wkb,
+        wkt.loads("POINT (500 20)").wkb,
+        wkt.loads("POINT (10 -95)").wkb,
+    ],
+    ids=["none", "empty-bytes", "garbage", "truncated", "empty", "lon-oor", "lat-oor"],
+)
+def test_wkb_bounds_unusable_geometry_is_none(geometry):
+    assert wkb_bounds(geometry) is None

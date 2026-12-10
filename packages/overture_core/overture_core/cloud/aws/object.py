@@ -1,6 +1,7 @@
 """S3 object and prefix utilities built on boto3."""
 
 import datetime
+import json
 import logging
 import os
 import random
@@ -27,6 +28,8 @@ _DEFAULT_MAX_CONCURRENCY = 10
 _RETRYABLE_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
 
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
+
+logger = logging.getLogger(__name__)
 
 
 def _s3(client: Any) -> Any:
@@ -353,6 +356,34 @@ def get_object_bytes(bucket: str, key: str, *, client: Any = None) -> bytes | No
             return None
         raise
     return bytes(response["Body"].read())
+
+
+def read_json_object(s3_uri: str, *, client: Any = None) -> object:
+    """Read and parse the JSON object at an ``s3://bucket/key`` URI.
+
+    Raises:
+        ValueError: If *s3_uri* isn't an S3 URI.
+        botocore.exceptions.ClientError: If the object cannot be read.
+        json.JSONDecodeError: If the body is not JSON.
+    """
+    bucket, key = parse_s3_uri(s3_uri)
+    body = _s3(client).get_object(Bucket=bucket, Key=key)["Body"].read()
+    return json.loads(body)
+
+
+def read_text_object(s3_uri: str, *, client: Any = None) -> str | None:
+    """Best-effort read of the UTF-8 text object at an ``s3://bucket/key`` URI.
+
+    Returns ``None`` and logs a warning on any failure. Use `get_object_bytes`
+    when a missing object must be told apart from other errors.
+    """
+    try:
+        bucket, key = parse_s3_uri(s3_uri)
+        body = _s3(client).get_object(Bucket=bucket, Key=key)["Body"].read()
+        return bytes(body).decode()
+    except Exception as exc:  # noqa: BLE001 - best-effort by contract
+        logger.warning("Could not read %s: %s", s3_uri, exc)
+        return None
 
 
 def put_object(

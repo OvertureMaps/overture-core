@@ -33,6 +33,8 @@ from overture_core.cloud.aws.object import (
     put_object,
     put_object_if_absent,
     put_object_if_unchanged,
+    read_json_object,
+    read_text_object,
     update_object,
     upload_directory,
     upload_fileobj,
@@ -258,6 +260,30 @@ class TestGetObjectBytes:
         with patch("overture_core.cloud.aws.object.boto3.client", return_value=s3):
             with pytest.raises(botocore.exceptions.ClientError):
                 get_object_bytes("bucket", "key")
+
+
+class TestReadJsonAndText:
+    def test_read_json_object_parses_body(self):
+        s3 = MagicMock()
+        s3.get_object.return_value = {"Body": MagicMock(read=lambda: b'{"a": 1}')}
+        assert read_json_object("s3://bucket/key.json", client=s3) == {"a": 1}
+        s3.get_object.assert_called_once_with(Bucket="bucket", Key="key.json")
+
+    def test_read_json_object_raises_on_missing_key(self):
+        s3 = MagicMock()
+        s3.get_object.side_effect = _not_found_error("GetObject")
+        with pytest.raises(botocore.exceptions.ClientError):
+            read_json_object("s3://bucket/missing.json", client=s3)
+
+    def test_read_text_object_decodes_body(self):
+        s3 = MagicMock()
+        s3.get_object.return_value = {"Body": MagicMock(read=lambda: b"hello")}
+        assert read_text_object("s3://bucket/key.txt", client=s3) == "hello"
+
+    def test_read_text_object_none_on_failure(self):
+        s3 = MagicMock()
+        s3.get_object.side_effect = _not_found_error("GetObject")
+        assert read_text_object("s3://bucket/missing.txt", client=s3) is None
 
 
 class TestPutObject:

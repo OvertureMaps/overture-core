@@ -1367,6 +1367,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+athena = [
+    { name = "pyarrow" },
+]
 azure = [
     { name = "azure-storage-blob" },
 ]
@@ -1383,6 +1386,7 @@ dev = [
     { name = "maproulette" },
     { name = "moto", extra = ["s3"] },
     { name = "overture-stac" },
+    { name = "pyarrow" },
     { name = "pyiceberg", extra = ["pyarrow", "rest-sigv4"] },
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -1420,10 +1424,11 @@ requires-dist = [
     { name = "jinja2", marker = "extra == 'dev'", specifier = ">=3.0" },
     { name = "maproulette", marker = "extra == 'maproulette'", specifier = ">=1.8.1" },
     { name = "moto", extras = ["s3"], marker = "extra == 'dev'", specifier = ">=5.1.5" },
-    { name = "overture-core", extras = ["azure", "compression", "iceberg", "maproulette", "stac", "test-area"], marker = "extra == 'dev'" },
+    { name = "overture-core", extras = ["athena", "azure", "compression", "iceberg", "maproulette", "stac", "test-area"], marker = "extra == 'dev'" },
     { name = "overture-serverless", directory = "../overture_serverless" },
     { name = "overture-stac", marker = "extra == 'stac'" },
     { name = "packaging", specifier = ">=23.0" },
+    { name = "pyarrow", marker = "extra == 'athena'", specifier = ">=14.0.0" },
     { name = "pygithub", specifier = ">=2.3" },
     { name = "pyiceberg", extras = ["pyarrow", "rest-sigv4"], marker = "extra == 'iceberg'", specifier = ">=0.9.0" },
     { name = "pyspark", marker = "extra == 'sql-spark'", specifier = ">=3.5" },
@@ -1436,7 +1441,7 @@ requires-dist = [
     { name = "sqlglot", specifier = ">=30.15.0" },
     { name = "trino", marker = "extra == 'sql-trino'", specifier = ">=0.328" },
 ]
-provides-extras = ["stac", "maproulette", "sql-spark", "sql-trino", "azure", "compression", "test-area", "iceberg", "dev"]
+provides-extras = ["stac", "maproulette", "sql-spark", "sql-trino", "azure", "compression", "test-area", "iceberg", "athena", "dev"]
 
 [[package]]
 name = "overture-serverless"
