@@ -73,3 +73,33 @@ def bbox_wkt_jinja(bbox_expr: str = "params.bbox") -> str:
 
 # Ready-made template for the common Airflow-params case.
 BBOX_WKT_JINJA = bbox_wkt_jinja()
+
+
+def wkb_bounds(
+    wkb: bytes | bytearray | memoryview | None,
+) -> tuple[float, float, float, float] | None:
+    """Return ``(xmin, xmax, ymin, ymax)`` of a WGS84 WKB geometry.
+
+    Returns ``None`` for a missing, empty, unparseable, or non-lon/lat
+    geometry, so callers can leave the bounds blank instead of failing.
+    Needs shapely, which ships with the ``test-area`` extra.
+    """
+    import math
+
+    import shapely
+    from shapely.errors import ShapelyError
+
+    if not wkb:
+        return None
+    try:
+        geom = shapely.from_wkb(bytes(wkb))
+    except (ShapelyError, TypeError, ValueError):
+        return None
+    if geom is None or geom.is_empty:
+        return None
+    xmin, ymin, xmax, ymax = (float(v) for v in geom.bounds)
+    if not all(math.isfinite(v) for v in (xmin, ymin, xmax, ymax)):
+        return None
+    if not (-180.0 <= xmin <= xmax <= 180.0 and -90.0 <= ymin <= ymax <= 90.0):
+        return None
+    return xmin, xmax, ymin, ymax

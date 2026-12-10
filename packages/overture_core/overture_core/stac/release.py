@@ -50,7 +50,10 @@ class ResolvedRelease:
     release: str
     source: ReleaseSource
     uri: str
-    """S3 URI of the release root, e.g. ``s3://bucket/release/2026-03-18.0``."""
+    """S3 URI of the release root, e.g. ``s3://bucket/release/2026-03-18.0``.
+
+    When a theme was requested, the ``theme=<theme>`` folder under the release.
+    """
 
 
 def read_latest_release_field_from_stac(
@@ -92,6 +95,7 @@ def resolve_release(
     root_href: str = PROD_ROOT_HREF,
     prefix: str = RELEASE_PREFIX,
     client: Any = None,
+    theme: str | None = None,
 ) -> ResolvedRelease:
     """Choose a public release, in a fixed order.
 
@@ -110,7 +114,8 @@ def resolve_release(
     last attempt only, so a short catalog outage is retried instead of
     settling for the listing.
 
-    *client* is an optional boto3 S3 client to reuse.
+    *client* is an optional boto3 S3 client to reuse. *theme*, when set, makes
+    the returned ``uri`` the ``theme=<theme>`` folder under the release.
 
     Raises:
         StacUnavailableError: If the catalog could not be read and
@@ -146,4 +151,7 @@ def resolve_release(
         raise ReleaseNotFoundError(
             f"Release '{release}' (from {source}) is not under {location}"
         )
-    return ResolvedRelease(release=release, source=source, uri=f"{location}{release}")
+    uri = f"{location}{release}"
+    if theme:
+        uri = f"{uri}/theme={theme}"
+    return ResolvedRelease(release=release, source=source, uri=uri)

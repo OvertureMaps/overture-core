@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 from collections.abc import Collection
 from typing import Self
 from urllib.parse import urlparse
@@ -454,6 +455,23 @@ class ReleaseCandidateBundle(_PublishingBundle):
         if self.is_released():
             return False, "is a published release (has a released marker)"
         return super().is_deletable(min_age_days, siblings, now, successful=successful)
+
+
+def release_version_from_uri(uri: str) -> str:
+    """Return the release version of a release candidate bundle URI.
+
+    ``s3://bucket/.../release_candidate/release=<ver>/run=<id>`` gives ``<ver>``.
+
+    Raises:
+        ValueError: If *uri* is not a release candidate bundle URI.
+    """
+    match = re.fullmatch(
+        r"s3://[^/]+/(?:[^/]+/)*release_candidate/release=(\d{4}-\d{2}-\d{2}\.\d+)/run=[^/]+",
+        uri,
+    )
+    if not match:
+        raise ValueError(f"Not a release candidate bundle: {uri!r}")
+    return str(match[1])
 
 
 class ScratchBundle(Bundle):

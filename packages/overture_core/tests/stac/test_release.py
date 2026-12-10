@@ -96,6 +96,13 @@ class TestResolveResolvedRelease:
             uri="s3://releases/release/2026-11-18.0",
         )
 
+    def test_theme_uri_points_at_the_theme_folder(self, bucket, stac):
+        stac("2026-11-18.0")
+
+        result = resolve_release(BUCKET, theme="places", client=bucket)
+
+        assert result.uri == "s3://releases/release/2026-11-18.0/theme=places"
+
     def test_pinned_release_wins_and_skips_stac(self, bucket, stac):
         stac(AssertionError("STAC must not be read"))
 
