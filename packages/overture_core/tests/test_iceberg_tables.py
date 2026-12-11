@@ -8,11 +8,14 @@ namespace and a developer namespace.
 import pytest
 
 from overture_core.iceberg.tables import (
+    USER_PREFIX_ENV,
     TableRef,
     TableSpec,
     _parse_registry,
     registered_table_names,
     table_ref,
+    user_prefix,
+    user_table_ref,
 )
 
 _DEV = "guthadam"
@@ -179,3 +182,66 @@ class TestParseRegistry:
     def test_rejects_a_malformed_registry(self, text, message):
         with pytest.raises(ValueError, match=message):
             _parse_registry(text)
+
+
+class TestUserPrefix:
+    def test_unset_is_empty(self, monkeypatch):
+        monkeypatch.delenv(USER_PREFIX_ENV, raising=False)
+        assert user_prefix() == ""
+
+    def test_empty_is_empty(self, monkeypatch):
+        monkeypatch.setenv(USER_PREFIX_ENV, "")
+        assert user_prefix() == ""
+
+    def test_returns_the_value(self, monkeypatch):
+        monkeypatch.setenv(USER_PREFIX_ENV, _DEV)
+        assert user_prefix() == _DEV
+
+    def test_env_var_name(self):
+        assert USER_PREFIX_ENV == "OVERTURE_USER_PREFIX"
+
+    @pytest.mark.parametrize("value", ["jane-doe", "dev.user", "a b"])
+    def test_rejects_non_identifier(self, monkeypatch, value):
+        monkeypatch.setenv(USER_PREFIX_ENV, value)
+        with pytest.raises(ValueError, match="OVERTURE_USER_PREFIX"):
+            user_prefix()
+
+
+class TestUserTableRef:
+    @pytest.mark.parametrize(
+        ("name", "params"),
+        [
+            ("embeddings", {}),
+            ("corpus", {"theme": "places", "table_type": "place"}),
+            ("geocode_cache", {}),
+        ],
+        ids=["table", "database", "none"],
+    )
+    @pytest.mark.parametrize("prefix", ["", _DEV])
+    def test_matches_table_ref(self, monkeypatch, name, params, prefix):
+        monkeypatch.setenv(USER_PREFIX_ENV, prefix)
+        assert user_table_ref(name, **params) == table_ref(name, prefix, **params)
+
+    def test_unset_resolves_prod(self, monkeypatch):
+        monkeypatch.delenv(USER_PREFIX_ENV, raising=False)
+        assert user_table_ref("embeddings") == table_ref("embeddings")
+
+    def test_applies_the_prefix(self, monkeypatch):
+        monkeypatch.setenv(USER_PREFIX_ENV, _DEV)
+        assert user_table_ref("embeddings").table == f"{_DEV}_places"
+
+    def test_table_ref_ignores_the_environment(self, monkeypatch):
+        monkeypatch.setenv(USER_PREFIX_ENV, _DEV)
+        assert table_ref("embeddings").table == "places"
+
+    def test_bad_prefix_fails(self, monkeypatch):
+        monkeypatch.setenv(USER_PREFIX_ENV, "jane-doe")
+        with pytest.raises(ValueError, match="OVERTURE_USER_PREFIX"):
+            user_table_ref("embeddings")
+
+    def test_params_are_still_validated(self, monkeypatch):
+        monkeypatch.setenv(USER_PREFIX_ENV, _DEV)
+        with pytest.raises(ValueError, match="takes"):
+            user_table_ref("embeddings", theme="places")
+        with pytest.raises(ValueError, match="theme .* letters"):
+            user_table_ref("corpus", theme="a.b", table_type="place")
