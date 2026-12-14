@@ -1,5 +1,6 @@
-"""Spark SQL merge helpers for the entity violations table."""
+"""Spark SQL merge and count helpers for the entity violations table."""
 
+import re
 from typing import TYPE_CHECKING
 
 from overture_core.iceberg.tables import table_spec
@@ -15,6 +16,8 @@ _UPDATE_COLUMNS_NAMES = ("severity", "geometry", "context")
 _UPDATE_COLUMNS = ",\n                ".join(
     f"{column} = s.{column}" for column in _UPDATE_COLUMNS_NAMES
 )
+VIOLATION_COUNT_METRIC = "ViolationCount"
+_PARTITION_NAME = re.compile(r"/violation_name=([^/]+)/")
 
 
 def one_row_per_key_sql(view_name: str) -> str:
@@ -46,6 +49,39 @@ def one_row_per_key_sql(view_name: str) -> str:
         )
         WHERE _key_rank = 1
     """
+
+
+def _partition_names(violations: "DataFrame") -> set[str]:
+    return {
+        match.group(1)
+        for path in violations.inputFiles()
+        if (match := _PARTITION_NAME.search(path))
+    }
+
+
+def violation_counts(violations: "DataFrame") -> "DataFrame":
+    """Build ViolationCount metrics for one run, one row per merge key.
+
+    Args:
+        violations: Violation rows to count.
+
+    Returns:
+        Metric rows with metric ID, value, primary partition, and sub-partition.
+    """
+    violations.createOrReplaceTempView("v_violation_counts")
+    keyed = violations.sparkSession.sql(one_row_per_key_sql("v_violation_counts"))
+    counted = keyed.groupBy("dataset", "violation_name").count().collect()
+    found = {row.violation_name for row in counted}
+    empty = _partition_names(violations) - found
+
+    metrics = [
+        (VIOLATION_COUNT_METRIC, float(row["count"]), row.dataset, row.violation_name)
+        for row in counted
+    ] + [(VIOLATION_COUNT_METRIC, 0.0, "", name) for name in sorted(empty)]
+    return violations.sparkSession.createDataFrame(
+        metrics,
+        "metric_id string, value double, primary_partition string, sub_partition string",
+    )
 
 
 def merge_violations(

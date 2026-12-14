@@ -37,6 +37,8 @@ The Iceberg registry in `overture_core.iceberg.tables.toml` owns durable table i
 
 For example, `overture_spark.entity_violations` owns Violation Store MERGE SQL and Spark row-execution helpers beyond generic table conversion; it does not re-declare the registered table names or schemas.
 
+`verify_namespace_exists(spark, table_name)`, `one_row_per_key_sql(view_name)`, and `violation_counts(violations)` are exported from `overture_spark` for generic Iceberg setup and Violation Store count/migration callers.
+
 ## Reaching S3 from Python
 
 Spark's S3A can have per-bucket credentials (`fs.s3a.bucket.<bucket>.*`) that boto3 and PyArrow don't see. Resolve them on the driver, ship the picklable `S3Access` to Python workers, and build clients there:

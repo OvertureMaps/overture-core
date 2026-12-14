@@ -5,13 +5,15 @@ from unittest.mock import MagicMock
 import pytest
 
 from overture_spark.entity_violations.merge import (
+    VIOLATION_COUNT_METRIC,
     merge_violations,
     one_row_per_key_sql,
+    violation_counts,
 )
 from overture_spark.iceberg.tables import (
-    _verify_namespace_exists,
     create_iceberg_table,
     maintain_iceberg_table,
+    verify_namespace_exists,
 )
 from overture_spark.entity_violations.row_check import invalid_geometry_check
 from overture_spark.entity_violations.row_check import (
@@ -68,14 +70,23 @@ def make_spark(namespace_exists=True):
 
 def test_verify_namespace_exists_skips_short_names():
     spark = make_spark()
-    _verify_namespace_exists(spark, "violations")
+    verify_namespace_exists(spark, "violations")
     spark.sql.assert_not_called()
 
 
 def test_verify_namespace_exists_raises_clear_error():
     spark = make_spark(namespace_exists=False)
     with pytest.raises(RuntimeError, match="could not be resolved"):
-        _verify_namespace_exists(spark, "catalog.violations.entity_violations")
+        verify_namespace_exists(spark, "catalog.violations.entity_violations")
+
+
+def test_migration_helpers_are_exported_at_package_level():
+    import overture_spark
+
+    assert overture_spark.verify_namespace_exists is verify_namespace_exists
+    assert "PARTITION BY" in overture_spark.one_row_per_key_sql("v_violations")
+    assert overture_spark.violation_counts is violation_counts
+    assert overture_spark.VIOLATION_COUNT_METRIC == "ViolationCount"
 
 
 def test_create_iceberg_table_rejects_schema_less_spec():
@@ -215,6 +226,46 @@ def test_one_row_per_key_highest_severity():
     sql = one_row_per_key_sql("v_violations")
     assert "PARTITION BY" in sql
     assert "ORDER BY severity DESC, context, geometry" in sql
+
+
+@pytest.mark.spark
+@needs_spark
+def test_violation_counts_one_row_per_merge_key(spark):
+    import pyspark.sql.types as T
+
+    counterpart_type = T.StructType(
+        [
+            T.StructField("dataset", T.StringType(), True),
+            T.StructField("id", T.StringType(), True),
+            T.StructField("version", T.StringType(), True),
+        ]
+    )
+    schema = T.StructType(
+        [
+            T.StructField("dataset", T.StringType(), False),
+            T.StructField("violation_name", T.StringType(), False),
+            T.StructField("id", T.StringType(), False),
+            T.StructField("version", T.StringType(), False),
+            T.StructField("severity", T.IntegerType(), False),
+            T.StructField("geometry", T.BinaryType(), True),
+            T.StructField("context", T.StringType(), True),
+            T.StructField("counterpart", counterpart_type, True),
+        ]
+    )
+    df = spark.createDataFrame(
+        [
+            ("d", "bad_thing", "1", "v", 1, bytearray(b"\x01"), "{}", ("x", "c", "v")),
+            ("d", "bad_thing", "1", "v", 2, bytearray(b"\x02"), "{}", ("x", "c", "v")),
+        ],
+        schema,
+    )
+
+    rows = violation_counts(df).collect()
+
+    assert [
+        (row.metric_id, row.value, row.primary_partition, row.sub_partition)
+        for row in rows
+    ] == [(VIOLATION_COUNT_METRIC, 1.0, "d", "bad_thing")]
 
 
 def test_invalid_geometry_check_is_spark_bound():

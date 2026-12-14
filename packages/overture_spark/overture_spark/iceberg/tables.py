@@ -8,8 +8,16 @@ if TYPE_CHECKING:
     from pyspark.sql import DataFrame, SparkSession
 
 
-def _verify_namespace_exists(spark: "SparkSession", table_name: str) -> None:
-    """Verify that the catalog namespace exists before DDL."""
+def verify_namespace_exists(spark: "SparkSession", table_name: str) -> None:
+    """Verify that the catalog namespace exists before DDL.
+
+    Args:
+        spark: Active Spark session.
+        table_name: Fully qualified Iceberg table name.
+
+    Raises:
+        RuntimeError: If the catalog namespace could not be resolved.
+    """
     parts = table_name.split(".")
     if len(parts) < 3:
         return
@@ -35,6 +43,9 @@ def _verify_namespace_exists(spark: "SparkSession", table_name: str) -> None:
             "or (3) the execution role lacks access to the namespace. "
             f"Original error: {e}"
         ) from e
+
+
+_verify_namespace_exists = verify_namespace_exists
 
 
 def _ddl_type(field: FieldSpec) -> str:
@@ -98,7 +109,7 @@ def create_iceberg_table(
         RuntimeError: If the namespace cannot be resolved.
         ValueError: If spec_name is not registered.
     """
-    _verify_namespace_exists(spark, table_name)
+    verify_namespace_exists(spark, table_name)
     spec = table_spec(spec_name)
     if not spec.fields:
         raise ValueError(
@@ -145,7 +156,7 @@ def maintain_iceberg_table(
         raise ValueError("table_name must be fully qualified as catalog.database.table")
     catalog, database = parts[0], parts[1]
     database_table = f"{database}.{parts[2]}"
-    _verify_namespace_exists(spark, table_name)
+    verify_namespace_exists(spark, table_name)
 
     spark.sql(
         f"CALL {catalog}.system.expire_snapshots(table => '{database_table}')"
