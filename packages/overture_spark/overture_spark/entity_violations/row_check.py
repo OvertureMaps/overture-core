@@ -144,7 +144,10 @@ def separate_passing_and_failing_rows(
         _require_valid_check(df, check)
     hit, *flags = _unused_column_names(df, _HIT, len(checks) + 1)
     flagged = df.select("*", *[_fails(c).alias(f) for c, f in zip(checks, flags)])
-    flagged = flagged.localCheckpoint(eager=True)
+    from pyspark import StorageLevel
+
+    flagged = flagged.persist(StorageLevel.MEMORY_AND_DISK)
+    flagged.count()
     violation_name_column = _matching_column_name(df, "violation_name")
     severity_column = _matching_column_name(df, "severity")
     context_column = _matching_column_name(df, "context")

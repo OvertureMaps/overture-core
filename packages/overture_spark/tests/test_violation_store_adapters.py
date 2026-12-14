@@ -392,6 +392,39 @@ def test_nondeterministic_predicates_use_one_materialized_flag_set(spark):
 
 @pytest.mark.spark
 @needs_spark
+def test_row_separation_uses_recomputable_persistence(spark, monkeypatch):
+    from pyspark import StorageLevel
+    from pyspark.sql import DataFrame
+
+    persist_calls = []
+    original_persist = DataFrame.persist
+    original_local_checkpoint = DataFrame.localCheckpoint
+
+    def tracked_persist(self, storage_level=StorageLevel.MEMORY_AND_DISK):
+        persist_calls.append(storage_level)
+        return original_persist(self, storage_level)
+
+    def reject_local_checkpoint(self, eager=False):
+        raise AssertionError("row separation must not use local checkpoints")
+
+    monkeypatch.setattr(DataFrame, "persist", tracked_persist)
+    monkeypatch.setattr(DataFrame, "localCheckpoint", reject_local_checkpoint)
+    try:
+        df = spark.createDataFrame([(1,), (2,)], "id int")
+        passing, failing = separate_passing_and_failing_rows(
+            df,
+            [RowCheck("even", "id % 2 = 0")],
+        )
+        assert [row.id for row in passing.collect()] == [1]
+        assert [row.id for row in failing.collect()] == [2]
+        assert persist_calls == [StorageLevel.MEMORY_AND_DISK]
+    finally:
+        spark.catalog.clearCache()
+        monkeypatch.setattr(DataFrame, "localCheckpoint", original_local_checkpoint)
+
+
+@pytest.mark.spark
+@needs_spark
 @pytest.mark.parametrize(
     ("case_sensitive", "counterpart_present"),
     ((False, True), (True, False)),
