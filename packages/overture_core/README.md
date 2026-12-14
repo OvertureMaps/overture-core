@@ -67,7 +67,7 @@ covers it; only add a new row/module when nothing existing fits.
 
 `overture_core.iceberg.tables.toml` is the source of truth for durable Iceberg table metadata. It owns logical table names, catalog and namespace resolution, field names and types, nullability, nested fields, partitioning, and table properties. `overture_core.iceberg.tables` parses and validates that metadata without importing PySpark or an execution engine.
 
-The Violation Store is one registered consumer of this metadata. It retains only entity-violation row contracts and generic row-check behavior in `overture_core.entity_violations`; Spark-specific schema, DDL, MERGE, and execution behavior belongs in `overture_spark`.
+Durable table entries are the registered consumers of this metadata. The registry grows with tables used by core pipeline processes, and domain packages consume those entries instead of duplicating names or schemas. The Violation Store retains only entity-violation row contracts and generic row-check behavior in `overture_core.entity_violations`; Spark-specific schema, DDL, MERGE, and execution behavior belongs in `overture_spark`.
 
 ## Jobs
 
