@@ -2,7 +2,6 @@
 
 from typing import TYPE_CHECKING
 
-from overture_core.entity_violations import parse_csv_list as _parse_csv_list
 from overture_core.iceberg.tables import table_spec
 
 if TYPE_CHECKING:
@@ -16,8 +15,6 @@ _UPDATE_COLUMNS_NAMES = ("severity", "geometry", "context")
 _UPDATE_COLUMNS = ",\n                ".join(
     f"{column} = s.{column}" for column in _UPDATE_COLUMNS_NAMES
 )
-
-parse_csv_list = _parse_csv_list
 
 
 def one_row_per_key_sql(view_name: str) -> str:

@@ -14,7 +14,7 @@ from overture_core.entity_violations.row_check import (
 from overture_core.entity_violations.row_check import (
     FIRST_SOURCE_RECORD_ID_CONTEXT as _FIRST_SOURCE_RECORD_ID_CONTEXT,
 )
-from overture_spark.entity_violations.schema import get_feature_violations_schema
+from overture_spark.entity_violations.schema import get_spark_schema
 from overture_spark.hadoop_fs import delete_prefix
 
 if TYPE_CHECKING:
@@ -312,7 +312,7 @@ def _shape_as_violation_rows(
     """Shape failing rows into the entity violations schema."""
     import pyspark.sql.functions as F
 
-    counterpart_type = get_feature_violations_schema()["counterpart"].dataType
+    counterpart_type = get_spark_schema("entity_violations")["counterpart"].dataType
     counterpart = (
         F.col("counterpart") if "counterpart" in failing.columns else F.lit(None)
     )

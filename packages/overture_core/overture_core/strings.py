@@ -1,4 +1,4 @@
-"""Engine-neutral Violation Store merge helpers."""
+"""Generic Python string helpers."""
 
 
 def parse_csv_list(
@@ -14,6 +14,6 @@ def parse_csv_list(
         A list for string input, or the original pre-parsed value unchanged.
     """
     if isinstance(value, str):
-        parts = (v.strip().strip("'\"") for v in value.split(","))
-        return [v for v in parts if v] if drop_empty else list(parts)
+        parts = (item.strip().strip("'\"") for item in value.split(","))
+        return [item for item in parts if item] if drop_empty else list(parts)
     return value

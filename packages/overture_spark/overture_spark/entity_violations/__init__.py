@@ -3,11 +3,8 @@
 from overture_spark.entity_violations.merge import (
     merge_violations,
     one_row_per_key_sql,
-    parse_csv_list,
 )
 from overture_spark.entity_violations.schema import (
-    get_entity_fast_forward_schema,
-    get_feature_violations_schema,
     get_spark_schema,
 )
 from overture_spark.entity_violations.tables import (
@@ -32,14 +29,11 @@ __all__ = [
     "create_entity_fast_forward_table",
     "create_entity_violations_table",
     "create_iceberg_table",
-    "get_entity_fast_forward_schema",
-    "get_feature_violations_schema",
     "get_spark_schema",
     "RowCheck",
     "ViolatingEntityIdentifier",
     "merge_violations",
     "one_row_per_key_sql",
-    "parse_csv_list",
     "identify_by_first_source",
     "invalid_geometry_check",
     "report_and_drop_failing_rows",

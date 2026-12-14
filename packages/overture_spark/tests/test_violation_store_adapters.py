@@ -131,10 +131,10 @@ def test_invalid_geometry_check_is_spark_bound():
 @needs_spark
 def test_spark_feature_schema_matches_contract():
     from overture_spark.entity_violations.schema import (
-        get_feature_violations_schema,
+        get_spark_schema,
     )
 
-    schema = get_feature_violations_schema()
+    schema = get_spark_schema("entity_violations")
     assert [field.name for field in schema.fields] == [
         "dataset",
         "violation_name",

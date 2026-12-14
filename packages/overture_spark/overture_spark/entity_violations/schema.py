@@ -31,24 +31,6 @@ def _struct_field(field: FieldSpec) -> "StructField":
     return StructField(field["name"], data_type, nullable)
 
 
-def get_feature_violations_schema() -> "StructType":
-    """Return the Spark schema for entity violation rows.
-
-    Returns:
-        StructType matching the entity violations table contract.
-    """
-    return get_spark_schema("entity_violations")
-
-
-def get_entity_fast_forward_schema() -> "StructType":
-    """Return the Spark schema for entity fast-forward rows.
-
-    Returns:
-        StructType matching the entity fast-forward table contract.
-    """
-    return get_spark_schema("entity_fast_forward")
-
-
 def get_spark_schema(table_name: str) -> "StructType":
     """Build a Spark schema from a registered Iceberg table spec.
 

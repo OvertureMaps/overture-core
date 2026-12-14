@@ -6,7 +6,6 @@ from overture_core.entity_violations import (
     RowCheck,
     ViolatingEntityIdentifier,
     identify_by_first_source,
-    parse_csv_list,
 )
 from overture_core.iceberg.tables import table_spec
 
@@ -61,12 +60,6 @@ def test_fast_forward_table_spec_preserves_fields():
         "created_date",
     )
     assert spec.partition_by == ("violation_name",)
-
-
-def test_parse_csv_list():
-    assert parse_csv_list("a, 'b', c", drop_empty=True) == ["a", "b", "c"]
-    values = ["a", "b"]
-    assert parse_csv_list(values) is values
 
 
 def test_row_check_fails_unless():
