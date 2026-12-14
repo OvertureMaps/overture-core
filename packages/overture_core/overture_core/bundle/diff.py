@@ -31,8 +31,15 @@ logger = logging.getLogger(__name__)
 BUNDLE_REPORT_FILENAME = DIFF_REPORT.name
 # Partition keys that identify a bundle lineage; version-like keys
 # (run, schema, version, release) are stripped so diff history accumulates
-# across releases for the same theme/provider/resource.
-IDENTITY_PARTITION_KEYS = ("theme", "provider", "resource")
+# across releases for the same identity. Purpose and model are identities,
+# not versions, so they separate ScratchBundle and ModelBundle histories.
+IDENTITY_PARTITION_KEYS = (
+    "theme",
+    "provider",
+    "resource",
+    "purpose",
+    "model",
+)
 
 VERDICT_SEVERITIES = ("ok", "notable", "critical")
 SEVERITY_EMOJI = {"ok": "✅", "notable": "🟡", "critical": "🔴"}
@@ -69,9 +76,10 @@ def slack_section_blocks(lines: list[str]) -> list[sb.Block]:
 
 
 def _lineage_path(root_uri: str, partitions: dict[str, str]) -> str:
-    """Lineage key for the report store: bundle root + identity partitions."""
-    _, root_key = parse_s3_uri(root_uri)
-    segments = [root_key.strip("/")]
+    """Lineage key for the report store: source bucket + bundle identity."""
+    source_bucket, root_key = parse_s3_uri(root_uri)
+    segments = [root_key.strip("/")] if root_key.strip("/") else []
+    segments.append(f"bucket={source_bucket}")
     segments += [
         f"{k}={v}" for k, v in partitions.items() if k in IDENTITY_PARTITION_KEYS
     ]

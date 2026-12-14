@@ -50,9 +50,55 @@ class TestResolve:
     def test_output_keyed_by_version_partitions(self) -> None:
         diff = _resolve()
         assert (
-            diff.lineage_uri == "s3://scratch/bundle_diffs/theme_stage/theme=buildings"
+            diff.lineage_uri
+            == "s3://scratch/bundle_diffs/theme_stage/bucket=prod/theme=buildings"
         )
         assert diff.output_uri == f"{diff.lineage_uri}/run=B"
+
+    def test_purpose_and_model_split_lineage_identity(self) -> None:
+        scratch_a = _resolve(
+            new_bundle_uri="s3://prod/scratch/purpose=a/run=A",
+            prev_bundle_uri="s3://prod/scratch/purpose=a/run=old",
+        )
+        scratch_b = _resolve(
+            new_bundle_uri="s3://prod/scratch/purpose=b/run=A",
+            prev_bundle_uri="s3://prod/scratch/purpose=b/run=old",
+        )
+        model_a = _resolve(
+            new_bundle_uri="s3://prod/models/model=a/run=A",
+            prev_bundle_uri="s3://prod/models/model=a/run=old",
+        )
+        model_b = _resolve(
+            new_bundle_uri="s3://prod/models/model=b/run=A",
+            prev_bundle_uri="s3://prod/models/model=b/run=old",
+        )
+        assert scratch_a.lineage_uri != scratch_b.lineage_uri
+        assert model_a.lineage_uri != model_b.lineage_uri
+        assert "purpose=a" in scratch_a.lineage_uri
+        assert "purpose=b" in scratch_b.lineage_uri
+        assert "model=a" in model_a.lineage_uri
+        assert "model=b" in model_b.lineage_uri
+
+    def test_source_buckets_do_not_share_lineage(self) -> None:
+        prod = _resolve(
+            new_bundle_uri="s3://prod/theme_stage/theme=buildings/run=B",
+            prev_bundle_uri="s3://prod/theme_stage/theme=buildings/run=A",
+        )
+        dev = _resolve(
+            new_bundle_uri="s3://dev/theme_stage/theme=buildings/run=B",
+            prev_bundle_uri="s3://dev/theme_stage/theme=buildings/run=A",
+        )
+        assert prod.lineage_uri != dev.lineage_uri
+        assert "bucket=prod" in prod.lineage_uri
+        assert "bucket=dev" in dev.lineage_uri
+
+    def test_literal_query_and_fragment_characters_remain_in_lineage(self) -> None:
+        diff = _resolve(
+            new_bundle_uri="s3://prod/theme_stage/theme=a?b/run=c#d",
+            prev_bundle_uri="s3://prod/theme_stage/theme=a?b/run=c#a",
+        )
+        assert "theme=a?b" in diff.lineage_uri
+        assert diff.output_uri.endswith("/run=c#d")
 
     def test_partitionless_uri_falls_back_to_run_ts(self) -> None:
         diff = _resolve(new_bundle_uri="s3://prod/some/prefix")
@@ -98,6 +144,21 @@ class TestRoundTrip:
     def test_from_dict_ignores_unknown_keys(self) -> None:
         resolved = _resolve().to_dict() | {"legacy_key": "x"}
         assert BundleDiff.from_dict(resolved).new_base_uri.startswith("s3://")
+
+    def test_from_dict_preserves_old_resolved_report_paths(self) -> None:
+        old = {
+            "new_base_uri": "s3://prod/theme_stage/theme=buildings/run=B",
+            "prev_base_uri": "s3://prod/theme_stage/theme=buildings/run=A",
+            "baseline_kind": "manual",
+            "lineage_uri": "s3://scratch/bundle_diffs/theme_stage/theme=buildings",
+            "output_uri": (
+                "s3://scratch/bundle_diffs/theme_stage/theme=buildings/run=B"
+            ),
+            "source_dag_id": "some_dag",
+        }
+        diff = BundleDiff.from_dict(old)
+        assert diff.lineage_uri == old["lineage_uri"]
+        assert diff.output_uri == old["output_uri"]
 
     def test_agent_command(self) -> None:
         cmd = _resolve().agent_command()
@@ -208,7 +269,7 @@ class TestPublishReportToBundle:
         kwargs = client.copy_object.call_args.kwargs
         assert kwargs["CopySource"] == {
             "Bucket": "scratch",
-            "Key": "bundle_diffs/theme_stage/theme=buildings/run=B/report.md",
+            "Key": "bundle_diffs/theme_stage/bucket=prod/theme=buildings/run=B/report.md",
         }
         assert kwargs["Bucket"] == "prod"
         assert (

@@ -183,6 +183,18 @@ class TestPaths:
         assert b2.root_uri == "s3://bkt/theme_promote"
         assert b2.partitions == {"theme": "places", "run": "X"}
 
+    def test_from_base_uri_preserves_query_and_fragment_characters(self):
+        b = Bundle.from_base_uri("s3://bkt/theme_stage/theme=a?b/run=c#d")
+        assert b.root_uri == "s3://bkt/theme_stage"
+        assert b.partitions == {"theme": "a?b", "run": "c#d"}
+
+    def test_from_path_preserves_query_and_fragment_characters(self):
+        b = Bundle.from_path(
+            "s3://bkt/root/a?b/c#d",
+            partitions={"run": "r?1#2"},
+        )
+        assert b.base_uri == "s3://bkt/root/a?b/c#d/run=r?1#2"
+
     def test_version_and_run_setters(self):
         b = Bundle(bucket="bkt", root_path="r", partitions={"version": "", "run": ""})
         b.version = "1"

@@ -167,12 +167,28 @@ class TestConsoleUrl:
             "?region=us-west-2&prefix=a/b%20c/"
         )
 
+    def test_query_and_fragment_characters_are_percent_encoded(self):
+        assert console_url("s3://bucket/a?b/c#d", region="us-west-2") == (
+            "https://us-west-2.console.aws.amazon.com/s3/buckets/bucket"
+            "?region=us-west-2&prefix=a%3Fb/c%23d/"
+        )
+
     def test_object_url(self):
         assert console_url(
             "s3://bucket/a/file.txt", is_object=True, region="eu-west-1"
         ) == (
             "https://eu-west-1.console.aws.amazon.com/s3/object/bucket"
             "?region=eu-west-1&prefix=a/file.txt"
+        )
+
+    def test_object_url_preserves_literal_query_and_fragment_characters(self):
+        assert console_url(
+            "s3://bucket/a?b/c#d/report.md",
+            is_object=True,
+            region="eu-west-1",
+        ) == (
+            "https://eu-west-1.console.aws.amazon.com/s3/object/bucket"
+            "?region=eu-west-1&prefix=a%3Fb/c%23d/report.md"
         )
 
     def test_defaults_region(self, monkeypatch):

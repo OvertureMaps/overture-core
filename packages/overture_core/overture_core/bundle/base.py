@@ -8,7 +8,6 @@ import logging
 from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, ClassVar, Self, TypeVar
-from urllib.parse import urlparse
 
 from overture_core.bundle.cleanup import (
     BundleDecision,
@@ -45,6 +44,7 @@ from overture_core.bundle.status import (
     _derive_status,
     _metadata_section_statuses,
 )
+from overture_core.cloud.aws.object import parse_s3_uri
 from overture_core.cloud.cloud import Partition
 
 log = logging.getLogger(__name__)
@@ -211,10 +211,8 @@ class Bundle:
         store : BundleStore | None
             Optional storage backend for the new bundle.
         """
-        parsed = urlparse(base_path)
-        return cls._from_root(
-            parsed.netloc, parsed.path.strip("/"), partitions, store=store
-        )
+        bucket, root_path = parse_s3_uri(base_path)
+        return cls._from_root(bucket, root_path.strip("/"), partitions, store=store)
 
     @classmethod
     def from_base_uri(cls, base_uri: str, *, store: BundleStore | None = None) -> Self:
@@ -230,15 +228,17 @@ class Bundle:
         segments (an ambiguous root), a repeated key, or keys outside the
         subclass's ``PARTITION_KEYS`` or out of their order.
         """
-        parsed = urlparse(base_uri.rstrip("/"))
+        bucket, key = parse_s3_uri(base_uri.rstrip("/"))
         root_segments: list[str] = []
         partitions: dict[str, str] = {}
-        for segment in parsed.path.lstrip("/").split("/"):
+        for segment in key.split("/") if key else []:
             if "=" in segment:
-                key, _, value = segment.partition("=")
-                if key in partitions:
-                    raise ValueError(f"Repeated partition '{key}' in {base_uri}")
-                partitions[key] = value
+                partition_key, _, value = segment.partition("=")
+                if partition_key in partitions:
+                    raise ValueError(
+                        f"Repeated partition '{partition_key}' in {base_uri}"
+                    )
+                partitions[partition_key] = value
             elif partitions:
                 raise ValueError(
                     f"Non-partition segment '{segment}' after partition "
@@ -252,9 +252,7 @@ class Bundle:
                 f"Partitions in {base_uri} must follow the order "
                 f"{list(cls.PARTITION_KEYS)}"
             )
-        return cls._from_root(
-            parsed.netloc, "/".join(root_segments), partitions, store=store
-        )
+        return cls._from_root(bucket, "/".join(root_segments), partitions, store=store)
 
     @classmethod
     def _from_root(
