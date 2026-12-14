@@ -199,6 +199,10 @@ def test_invalid_geometry_check_is_spark_bound():
     )
     assert "ST_ReducePrecision" in check.fails_when
     assert "'row', CAST(id AS STRING)" in check.context
+    escaped = invalid_geometry_check(
+        "invalid",
+        context={"owner's id": "CAST(id AS STRING)"},
+    )
     assert (
         "'owner\\'s id'"
         in invalid_geometry_check(
