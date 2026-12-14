@@ -225,7 +225,12 @@ def test_row_separation_supports_multiple_checks_and_scratch_collision(spark):
     passing, failing = separate_passing_and_failing_rows(df, checks)
     assert passing.collect() == []
     assert sorted(
-        (row.id, row.violation_name, row.__row_check_hit) for row in failing.collect()
+        (
+            row.id,
+            row.violation_name,
+            row.asDict()["__row_check_hit"],
+        )
+        for row in failing.collect()
     ) == [(1, "c0", "keep"), (2, "c1", "keep")]
 
 
@@ -255,7 +260,10 @@ def test_violation_name_helpers_reject_bad_values(spark):
 
     with pytest.raises(ValueError, match="violation name"):
         _require_violation_name("Bad")
-    df = spark.createDataFrame([(1,)], "id int, __row_check_hit_0 string")
+    df = spark.createDataFrame(
+        [(1, "keep")],
+        "id int, __row_check_hit_0 string",
+    )
     names = _unused_column_names(df, "__row_check_hit", 3)
     assert "__row_check_hit_0" not in names
 
