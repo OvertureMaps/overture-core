@@ -77,6 +77,22 @@ def test_verify_namespace_exists_raises_clear_error():
         _verify_namespace_exists(spark, "catalog.violations.entity_violations")
 
 
+def test_create_iceberg_table_rejects_schema_less_spec():
+    spark = make_spark()
+    with pytest.raises(ValueError, match="no fields registered"):
+        create_iceberg_table(
+            spark,
+            "catalog.embeddings.embeddings",
+            "embeddings",
+        )
+
+
+def test_create_iceberg_table_rejects_schema_less_spec():
+    spark = make_spark()
+    with pytest.raises(ValueError, match="no fields registered"):
+        create_iceberg_table(spark, "catalog.db.embeddings", "embeddings")
+
+
 def test_create_entity_violations_table_preserves_ddl():
     spark = make_spark()
     create_iceberg_table(
@@ -98,8 +114,10 @@ def test_create_entity_violations_table_preserves_ddl():
     assert "id STRING NOT NULL" in ddl
     assert "severity INT NOT NULL" in ddl
     assert "geometry BINARY NOT NULL" in ddl
-    assert "'vacuum_max_snapshot_age_seconds'='2592000'" in ddl
-    assert "'write_compression'='zstd'" in ddl
+    assert "'history.expire.max-snapshot-age-ms'='2592000000'" in ddl
+    assert "'write.parquet.compression-codec'='zstd'" in ddl
+    assert "vacuum_max_snapshot_age_seconds" not in ddl
+    assert "write_compression" not in ddl
 
 
 def test_create_fast_forward_table_preserves_ddl():
@@ -120,6 +138,7 @@ def test_create_fast_forward_table_preserves_ddl():
     assert "PARTITIONED BY (violation_name)" in ddl
 
 
+@pytest.mark.spark
 @needs_spark
 def test_ddl_required_columns_match_registry_schema():
     from overture_spark.iceberg.schema import get_spark_schema
@@ -182,6 +201,7 @@ def test_invalid_geometry_check_is_spark_bound():
     assert "'row', CAST(id AS STRING)" in check.context
 
 
+@pytest.mark.spark
 @needs_spark
 def test_report_helpers_write_failures_and_keep_expected_rows(spark, tmp_path):
     df = spark.createDataFrame(
@@ -212,6 +232,7 @@ def test_report_helpers_write_failures_and_keep_expected_rows(spark, tmp_path):
     assert returned.count() == 2
 
 
+@pytest.mark.spark
 @needs_spark
 def test_row_separation_supports_multiple_checks_and_scratch_collision(spark):
     df = spark.createDataFrame(
@@ -234,6 +255,7 @@ def test_row_separation_supports_multiple_checks_and_scratch_collision(spark):
     ) == [(1, "c0", "keep"), (2, "c1", "keep")]
 
 
+@pytest.mark.spark
 @needs_spark
 def test_row_separation_requires_checks_and_rejects_invalid_checks(spark):
     df = spark.createDataFrame([(1,)], "id int")
@@ -251,6 +273,7 @@ def test_row_separation_requires_checks_and_rejects_invalid_checks(spark):
         )
 
 
+@pytest.mark.spark
 @needs_spark
 def test_violation_name_helpers_reject_bad_values(spark):
     from overture_spark.entity_violations.row_check import (
@@ -268,6 +291,7 @@ def test_violation_name_helpers_reject_bad_values(spark):
     assert "__row_check_hit_0" not in names
 
 
+@pytest.mark.spark
 @needs_spark
 def test_unlisted_violation_names_are_discovered_and_validated(spark):
     from overture_spark.entity_violations.row_check import _unlisted_names
@@ -299,6 +323,7 @@ def test_unlisted_violation_names_are_discovered_and_validated(spark):
         _unlisted_names(non_string, [])
 
 
+@pytest.mark.spark
 @needs_spark
 def test_identify_by_first_source_uses_context(spark):
     df = spark.createDataFrame(
@@ -329,6 +354,7 @@ def test_identify_by_first_source_uses_context(spark):
     assert entity.dataset == "sources[0].dataset"
 
 
+@pytest.mark.spark
 @needs_spark
 def test_row_separation_handles_null_predicates(spark):
     df = spark.createDataFrame(
@@ -342,6 +368,7 @@ def test_row_separation_handles_null_predicates(spark):
     assert sorted(row.id for row in failing.collect()) == [2, 3]
 
 
+@pytest.mark.spark
 @needs_spark
 def test_context_is_evaluated_against_original_input_columns(spark):
     df = spark.createDataFrame(
@@ -368,6 +395,7 @@ def test_context_is_evaluated_against_original_input_columns(spark):
     assert row.severity == 1
 
 
+@pytest.mark.spark
 @needs_spark
 def test_write_violation_partitions_writes_store_schema(spark, tmp_path):
     df = spark.createDataFrame(
@@ -387,6 +415,56 @@ def test_write_violation_partitions_writes_store_schema(spark, tmp_path):
     assert [(row.id, row.violation_name) for row in rows] == [("1", "c")]
 
 
+@pytest.mark.spark
+@needs_spark
+def test_shape_casts_identifier_counterpart_and_null_geometry(spark):
+    import pyspark.sql.types as T
+    import overture_spark.entity_violations.row_check as row_check_module
+
+    counterpart_type = T.StructType(
+        [
+            T.StructField("id", T.StringType(), True),
+            T.StructField("dataset", T.StringType(), True),
+            T.StructField("version", T.StringType(), True),
+        ]
+    )
+    df = spark.createDataFrame(
+        [
+            (1, 7, None, ("p", "d", "v")),
+            (2, 8, None, None),
+        ],
+        T.StructType(
+            [
+                T.StructField("id", T.IntegerType(), False),
+                T.StructField("severity", T.IntegerType(), True),
+                T.StructField("geometry", T.BinaryType(), True),
+                T.StructField("counterpart", counterpart_type, True),
+            ]
+        ),
+    )
+    _, failing = separate_passing_and_failing_rows(
+        df,
+        [RowCheck("c", "id IN (1, 2)", severity=1)],
+    )
+    entity = ViolatingEntityIdentifier(
+        dataset="'d'",
+        id="CAST(severity AS STRING)",
+        version="0",
+    )
+    shaped = row_check_module._shape_as_violation_rows(failing, entity)
+    rows = {row.id: row for row in shaped.collect()}
+    assert set(rows) == {"7", "8"}
+    assert rows["7"].severity == 1
+    assert rows["7"].geometry == b""
+    assert rows["7"].counterpart.asDict() == {
+        "dataset": "d",
+        "id": "p",
+        "version": "v",
+    }
+    assert rows["8"].counterpart is None
+
+
+@pytest.mark.spark
 @needs_spark
 def test_write_violation_partitions_clears_empty_stale_partition(
     spark,
@@ -411,6 +489,7 @@ def test_write_violation_partitions_clears_empty_stale_partition(
     assert rows == []
 
 
+@pytest.mark.spark
 @needs_spark
 def test_write_violation_partitions_cleans_staging_after_failure(
     spark,
@@ -448,6 +527,7 @@ def test_write_violation_partitions_cleans_staging_after_failure(
     assert "/_staging_" in deleted[0]
 
 
+@pytest.mark.spark
 @needs_spark
 def test_shape_rejects_invalid_identifier(spark):
     import overture_spark.entity_violations.row_check as row_check_module
@@ -469,6 +549,7 @@ def test_shape_rejects_invalid_identifier(spark):
         row_check_module._shape_as_violation_rows(failing, entity)
 
 
+@pytest.mark.spark
 @needs_spark
 def test_delete_staging_failure_is_logged_not_raised(
     spark,
@@ -483,6 +564,7 @@ def test_delete_staging_failure_is_logged_not_raised(
     row_check_module._delete_staging(spark, "s3://b/_staging_test")
 
 
+@pytest.mark.spark
 @needs_spark
 def test_spark_feature_schema_matches_contract():
     from overture_spark.iceberg.schema import (
@@ -500,3 +582,21 @@ def test_spark_feature_schema_matches_contract():
         "context",
         "counterpart",
     ]
+
+
+@pytest.mark.spark
+@needs_spark
+def test_schema_less_registered_table_is_rejected():
+    from overture_spark.iceberg.schema import get_spark_schema
+
+    with pytest.raises(ValueError, match="no fields registered"):
+        get_spark_schema("embeddings")
+
+
+@pytest.mark.spark
+@needs_spark
+def test_schema_less_registered_table_is_rejected():
+    from overture_spark.iceberg.schema import get_spark_schema
+
+    with pytest.raises(ValueError, match="no fields registered"):
+        get_spark_schema("embeddings")

@@ -63,6 +63,12 @@ covers it; only add a new row/module when nothing existing fits.
 | `artifacts` | The base for files derived from a bundle's `metadata.json`, and a registry that other packages add their artifacts to. This package registers none. |
 | `bundle` | The lifecycle and S3 layout for pipeline-managed bundles: data, metadata and a `success` marker under Hive-style partitions, plus the tooling around them (status, registry, retention, diffs, freshness, publication records). Storage is a pluggable `BundleStore`. The caller supplies bucket/namespace choices, the metadata writer, and any provenance. |
 
+## Iceberg table ownership
+
+`overture_core.iceberg.tables.toml` is the source of truth for durable Iceberg table metadata. It owns logical table names, catalog and namespace resolution, field names and types, nullability, nested fields, partitioning, and table properties. `overture_core.iceberg.tables` parses and validates that metadata without importing PySpark or an execution engine.
+
+The Violation Store is one registered consumer of this metadata. It retains only entity-violation row contracts and generic row-check behavior in `overture_core.entity_violations`; Spark-specific schema, DDL, MERGE, and execution behavior belongs in `overture_spark`.
+
 ## Jobs
 
 - **`stac.job.PublishStac`**: publishes the Overture STAC catalog. Two modes selected by the presence of the `release` param:

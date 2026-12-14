@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Sequence
 
 from overture_core.entity_violations.row_check import (
     RowCheck,
@@ -15,7 +15,7 @@ from overture_core.entity_violations.row_check import (
     FIRST_SOURCE_RECORD_ID_CONTEXT as _FIRST_SOURCE_RECORD_ID_CONTEXT,
 )
 from overture_spark.iceberg.schema import get_spark_schema
-from overture_spark.hadoop_fs import delete_prefix
+from overture_spark.hadoop_fs import delete_prefix, normalize_s3_uri
 
 if TYPE_CHECKING:
     from pyspark.sql import Column, DataFrame, SparkSession
@@ -36,7 +36,7 @@ def _require_violation_name(name: str) -> None:
 
 def report_and_drop_failing_rows(
     df: "DataFrame",
-    checks: list[RowCheck],
+    checks: Sequence[RowCheck],
     path: str,
     violating_entity: ViolatingEntityIdentifier,
 ) -> "DataFrame":
@@ -58,7 +58,7 @@ def report_and_drop_failing_rows(
 
 def report_failing_rows(
     df: "DataFrame",
-    checks: list[RowCheck],
+    checks: Sequence[RowCheck],
     path: str,
     violating_entity: ViolatingEntityIdentifier,
 ) -> "DataFrame":
@@ -79,7 +79,7 @@ def report_failing_rows(
 
 
 def separate_passing_and_failing_rows(
-    df: "DataFrame", checks: list[RowCheck]
+    df: "DataFrame", checks: Sequence[RowCheck]
 ) -> tuple["DataFrame", "DataFrame"]:
     """Return passing rows and one failing row per failed check.
 
@@ -101,8 +101,23 @@ def separate_passing_and_failing_rows(
         _require_valid_check(df, check)
     hit, *flags, context_column = _unused_column_names(df, _HIT, len(checks) + 2)
     flagged = df.select("*", *[_fails(c).alias(f) for c, f in zip(checks, flags)])
+    original_violation_name = (
+        F.col("violation_name")
+        if "violation_name" in df.columns
+        else F.lit(None).cast("string")
+    )
+    original_severity = F.col("severity") if "severity" in df.columns else F.lit(None)
     hits = F.array(
-        *[_hit(i, c, F.col(f)) for i, (c, f) in enumerate(zip(checks, flags))]
+        *[
+            _hit(
+                i,
+                c,
+                F.col(f),
+                original_violation_name,
+                original_severity,
+            )
+            for i, (c, f) in enumerate(zip(checks, flags))
+        ]
     )
     failing = (
         flagged.withColumn(hit, F.explode(hits))
@@ -111,7 +126,7 @@ def separate_passing_and_failing_rows(
         .withColumn("violation_name", F.col(f"{hit}.violation_name"))
         .withColumn("severity", F.col(f"{hit}.severity"))
         .withColumn("context", F.col(context_column))
-        .drop(hit, *flags, context_column)
+        .drop(*flags, context_column)
     )
     any_fails = " OR ".join(f"COALESCE({c.fails_when}, false)" for c in checks)
     return df.where(f"NOT ({any_fails})"), failing
@@ -134,7 +149,13 @@ def _fails(check: RowCheck) -> "Column":
     return F.coalesce(F.expr(check.fails_when), F.lit(False))
 
 
-def _hit(index: int, check: RowCheck, fails: "Column") -> "Column":
+def _hit(
+    index: int,
+    check: RowCheck,
+    fails: "Column",
+    original_violation_name: "Column",
+    original_severity: "Column",
+) -> "Column":
     import pyspark.sql.functions as F
 
     return F.struct(
@@ -142,10 +163,12 @@ def _hit(index: int, check: RowCheck, fails: "Column") -> "Column":
         F.lit(index).alias("index"),
         F.lit(check.name).alias("violation_name"),
         F.lit(check.severity).alias("severity"),
+        original_violation_name.alias("original_violation_name"),
+        original_severity.alias("original_severity"),
     )
 
 
-def _context(checks: list[RowCheck], index: "Column") -> "Column":
+def _context(checks: Sequence[RowCheck], index: "Column") -> "Column":
     import pyspark.sql.functions as F
 
     context = F.when(index == 0, F.to_json(F.expr(checks[0].context)))
@@ -163,7 +186,7 @@ def _unused_column_names(df: "DataFrame", prefix: str, count: int) -> list[str]:
 
 def write_violation_partitions(
     failing: "DataFrame",
-    checks: list[RowCheck | str],
+    checks: Sequence[RowCheck | str],
     path: str,
     violating_entity: ViolatingEntityIdentifier,
 ) -> None:
@@ -195,6 +218,7 @@ def _overwrite_partitions(
     for name in names:
         _require_violation_name(name)
 
+    path = normalize_s3_uri(path)
     spark = failing.sparkSession
     staging = f"{path}/_staging_{uuid.uuid4().hex}"
     try:
@@ -202,21 +226,29 @@ def _overwrite_partitions(
         _write_parquet(shaped, staging)
         import pyspark.sql.functions as F
         from pyspark.sql import DataFrame
+        from pyspark import StorageLevel
 
-        violations = DataFrame(
-            spark._jsparkSession.createDataFrame(
-                spark.read.parquet(f"{staging}/*.parquet")._jdf.rdd(),
-                shaped._jdf.schema(),
-            ),
-            spark,
-        )
-        if include_unlisted:
-            names = names + _unlisted_names(violations, names)
-        for name in names:
-            _write_parquet(
-                violations.where(F.col("violation_name") == name),
-                f"{path}/violation_name={name}/",
+        violations = (
+            DataFrame(
+                spark._jsparkSession.createDataFrame(
+                    spark.read.parquet(f"{staging}/*.parquet")._jdf.rdd(),
+                    shaped._jdf.schema(),
+                ),
+                spark,
             )
+            .repartition("violation_name")
+            .persist(StorageLevel.DISK_ONLY)
+        )
+        try:
+            if include_unlisted:
+                names = names + _unlisted_names(violations, names)
+            for name in names:
+                _write_parquet(
+                    violations.where(F.col("violation_name") == name),
+                    f"{path}/violation_name={name}/",
+                )
+        finally:
+            violations.unpersist()
     finally:
         _delete_staging(spark, staging)
 
@@ -309,21 +341,67 @@ def _shape_as_violation_rows(
     """Shape failing rows into the entity violations schema."""
     import pyspark.sql.functions as F
 
+    hit_column = next(
+        (
+            name
+            for name in failing.columns
+            if "row_check_hit" in name and name.endswith("_0")
+        ),
+        None,
+    )
+    identifier_input = failing
+    if hit_column is not None:
+        identifier_input = failing.withColumn(
+            "violation_name",
+            F.col(f"{hit_column}.original_violation_name"),
+        ).withColumn(
+            "severity",
+            F.col(f"{hit_column}.original_severity"),
+        )
+
     counterpart_type = get_spark_schema("entity_violations")["counterpart"].dataType
-    counterpart = (
-        F.col("counterpart") if "counterpart" in failing.columns else F.lit(None)
+    if "counterpart" in failing.columns:
+        input_counterpart = F.col("counterpart")
+        counterpart = (
+            F.when(
+                F.isnull(input_counterpart),
+                F.lit(None).cast(counterpart_type),
+            )
+            .otherwise(
+                F.struct(
+                    F.col("counterpart.dataset").cast("string").alias("dataset"),
+                    F.col("counterpart.id").cast("string").alias("id"),
+                    F.col("counterpart.version").cast("string").alias("version"),
+                ).cast(counterpart_type)
+            )
+            .cast(counterpart_type)
+            .alias("counterpart")
+        )
+    else:
+        counterpart = F.lit(None).cast(counterpart_type).alias("counterpart")
+
+    check_violation_name = (
+        F.col(f"{hit_column}.violation_name")
+        if hit_column is not None
+        else F.col("violation_name")
+    )
+    check_severity = (
+        F.col(f"{hit_column}.severity") if hit_column is not None else F.col("severity")
     )
     from pyspark.sql.utils import AnalysisException, ParseException
 
     try:
-        return failing.select(
-            F.expr(violating_entity.dataset).alias("dataset"),
-            F.col("violation_name"),
-            F.expr(violating_entity.id).alias("id"),
+        return identifier_input.select(
+            F.expr(violating_entity.dataset).cast("string").alias("dataset"),
+            check_violation_name.alias("violation_name"),
+            F.expr(violating_entity.id).cast("string").alias("id"),
             F.expr(violating_entity.version).cast("string").alias("version"),
-            F.col("severity").cast("int"),
-            F.expr(violating_entity.geometry).alias("geometry"),
-            F.col("context"),
+            check_severity.cast("int").alias("severity"),
+            F.coalesce(
+                F.expr(violating_entity.geometry).cast("binary"),
+                F.lit(b"").cast("binary"),
+            ).alias("geometry"),
+            F.col("context").cast("string").alias("context"),
             counterpart.cast(counterpart_type).alias("counterpart"),
         )
     except (AnalysisException, ParseException) as e:

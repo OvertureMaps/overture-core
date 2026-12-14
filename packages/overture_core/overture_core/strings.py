@@ -1,5 +1,15 @@
 """Generic Python string helpers."""
 
+from typing import overload
+
+
+@overload
+def parse_csv_list(value: str, *, drop_empty: bool = False) -> list[str]: ...
+
+
+@overload
+def parse_csv_list(value: object, *, drop_empty: bool = False) -> object: ...
+
 
 def parse_csv_list(
     value: str | object, *, drop_empty: bool = False

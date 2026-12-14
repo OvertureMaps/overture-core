@@ -31,6 +31,12 @@ class CollectionJob(SparkSedonaJob):
 
 `getSparkSedonaSession` (in `overture_spark/__init__.py`) is the one call in this package that actually needs a real Spark/Sedona session — it, and everything downstream of it, imports `pyspark`/`apache-sedona` lazily and only there. Platform detection, version/JAR helpers, and `SparkSedonaJob`'s parameter/logging logic are plain Python and importable without either installed.
 
+## Iceberg table adapters
+
+The Iceberg registry in `overture_core.iceberg.tables.toml` owns durable table identity and schema metadata. `overture_spark.iceberg.schema` translates registered fields into PySpark `StructType` values. `overture_spark.iceberg.tables` verifies namespaces and renders registered fields, partitioning, and table properties as Iceberg DDL.
+
+Domain-specific packages own behavior beyond generic table conversion. `overture_spark.entity_violations` owns Violation Store MERGE SQL and Spark row-execution helpers; it does not re-declare the registered table names or schemas.
+
 ## Reaching S3 from Python
 
 Spark's S3A can have per-bucket credentials (`fs.s3a.bucket.<bucket>.*`) that boto3 and PyArrow don't see. Resolve them on the driver, ship the picklable `S3Access` to Python workers, and build clients there:

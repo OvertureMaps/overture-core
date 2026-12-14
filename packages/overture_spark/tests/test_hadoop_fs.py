@@ -13,6 +13,7 @@ from overture_spark.hadoop_fs import (
     delete_prefix,
     file_size,
     list_files,
+    normalize_s3_uri,
     read_json,
     read_text,
     write_text,
@@ -232,6 +233,18 @@ def test_delete_prefix_is_recursive_and_tolerates_missing(spark, tmp_path: Path)
 
     assert sorted(p.name for p in tmp_path.iterdir()) == ["keep", "x2"]
     assert (tmp_path / "x2" / "f").exists()
+
+
+@pytest.mark.parametrize(
+    ("uri", "expected"),
+    [
+        ("s3://bkt/tmp/x", "s3a://bkt/tmp/x"),
+        ("s3a://bkt/tmp/x", "s3a://bkt/tmp/x"),
+        ("file:///tmp/x", "file:///tmp/x"),
+    ],
+)
+def test_normalize_s3_uri(uri, expected):
+    assert normalize_s3_uri(uri) == expected
 
 
 @pytest.mark.parametrize(

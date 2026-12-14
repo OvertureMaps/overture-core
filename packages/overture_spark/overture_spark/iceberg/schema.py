@@ -46,4 +46,8 @@ def get_spark_schema(table_name: str) -> "StructType":
     from pyspark.sql.types import StructType
 
     spec = table_spec(table_name)
+    if not spec.fields:
+        raise ValueError(
+            f"Iceberg table {table_name!r} has no fields registered in tables.toml"
+        )
     return StructType([_struct_field(field) for field in spec.fields])

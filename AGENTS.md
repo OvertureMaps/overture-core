@@ -10,6 +10,8 @@ Monorepo of independently released Python packages under `packages/`, managed wi
 - Dependencies are floor-only, with no upper bounds. Consumers own ceilings.
 - Optional SDKs stay out of base dependencies: add a package extra and import the SDK lazily inside the helper.
 - Public classes and functions use Google-style docstrings. Document parameters with `Args`, results with `Returns`, failures with `Raises`, and dataclass fields with `Attributes`.
+- `overture_core.iceberg.tables.toml` owns durable Iceberg table identity and schema metadata: logical names, catalog/database resolution, fields and nullability, nested fields, partitioning, and table properties. Domain packages must not duplicate that metadata.
+- `overture_core` owns table registry parsing and validation; `overture_spark.iceberg` owns generic Spark/DDL conversion and namespace verification. Domain packages own table-specific behavior such as Violation Store merge and row execution.
 
 ## Typing
 

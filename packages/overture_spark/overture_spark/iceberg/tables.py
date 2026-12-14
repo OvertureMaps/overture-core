@@ -59,11 +59,23 @@ def _ddl_field(field: FieldSpec) -> str:
 
 
 def _ddl_table(spec: TableSpec) -> tuple[str, str, str]:
+    if not spec.fields:
+        raise ValueError(
+            f"Iceberg table {spec.name!r} has no fields registered in tables.toml"
+        )
     columns = ",\n            ".join(_ddl_field(field) for field in spec.fields)
     partition_by = ", ".join(spec.partition_by)
-    properties = ",\n            ".join(
-        f"'{name}'='{value}'" for name, value in spec.properties
-    )
+    native_properties: list[str] = []
+    for name, value in spec.properties:
+        if name == "vacuum_max_snapshot_age_seconds":
+            native_properties.append(
+                f"'history.expire.max-snapshot-age-ms'='{int(value) * 1000}'"
+            )
+        elif name == "write_compression":
+            native_properties.append(f"'write.parquet.compression-codec'='{value}'")
+        else:
+            native_properties.append(f"'{name}'='{value}'")
+    properties = ",\n            ".join(native_properties)
     return columns, partition_by, properties
 
 
@@ -88,18 +100,26 @@ def create_iceberg_table(
     """
     _verify_namespace_exists(spark, table_name)
     spec = table_spec(spec_name)
+    if not spec.fields:
+        raise ValueError(
+            f"Iceberg table {spec_name!r} has no fields registered in tables.toml"
+        )
     columns, partition_by, properties = _ddl_table(spec)
 
+    partition_clause = (
+        f"\n        PARTITIONED BY ({partition_by})" if partition_by else ""
+    )
+    properties_clause = (
+        f"\n        TBLPROPERTIES (\n            {properties}\n        )"
+        if properties
+        else ""
+    )
     result = spark.sql(
-        f"""
-        CREATE TABLE IF NOT EXISTS {table_name} (
-            {columns}
-        ) USING iceberg
-        PARTITIONED BY ({partition_by})
-        TBLPROPERTIES (
-            {properties}
-        )
-    """
+        f"CREATE TABLE IF NOT EXISTS {table_name} (\n"
+        f"            {columns}\n"
+        f"        ) USING iceberg"
+        f"{partition_clause}"
+        f"{properties_clause}"
     )
     result.collect()
     return result
