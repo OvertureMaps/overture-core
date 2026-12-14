@@ -35,7 +35,7 @@ class CollectionJob(SparkSedonaJob):
 
 The Iceberg registry in `overture_core.iceberg.tables.toml` owns durable table identity and schema metadata. `overture_spark.iceberg.schema` translates registered fields into PySpark `StructType` values. `overture_spark.iceberg.tables` verifies namespaces and renders registered fields, partitioning, and table properties as Iceberg DDL.
 
-Domain-specific packages own behavior beyond generic table conversion. `overture_spark.entity_violations` owns Violation Store MERGE SQL and Spark row-execution helpers; it does not re-declare the registered table names or schemas.
+For example, `overture_spark.entity_violations` owns Violation Store MERGE SQL and Spark row-execution helpers beyond generic table conversion; it does not re-declare the registered table names or schemas.
 
 ## Reaching S3 from Python
 
