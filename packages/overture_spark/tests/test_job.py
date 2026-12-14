@@ -1,4 +1,5 @@
 import unittest
+from typing import cast, Any
 from unittest.mock import Mock
 
 import pytest
@@ -166,6 +167,19 @@ def test_unset_param_uses_default_or_raises(value):
 def test_set_param_is_returned(value):
     assert not is_unset(value)
     assert _ParamJob({"p": value}).get_param("p", "dflt") == value
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("s3://bucket/key", "s3a://bucket/key"),
+        ("s3a://bucket/key", "s3a://bucket/key"),
+        ("prefix/s3://bucket/key", "prefix/s3://bucket/key"),
+        ("file:///tmp/key", "file:///tmp/key"),
+    ],
+)
+def test_get_param_converts_only_leading_s3_uri(value, expected):
+    assert _ParamJob({"p": value}).get_param("p") == expected
 
 
 @pytest.mark.parametrize(
@@ -427,10 +441,24 @@ class TestCheckOutputWritable(unittest.TestCase):
 
         job.check_output_writable("s3://bucket/prefix")
 
+        assert job.spark is not None
+        jvm = cast("Any", job.spark._jvm)
+        jvm.java.net.URI.assert_called_once_with("s3a://bucket/prefix")
         fs.mkdirs.assert_called_once()
         stream.write.assert_called_once_with(0)
         stream.close.assert_called_once()
         fs.delete.assert_called_once()
+
+    def testLeavesS3SchemeInsideOutputPathUnchanged(self):
+        job = self._ConcreteJob()
+        fs = self._fs_mock(job)
+        fs.exists.return_value = True
+
+        job.check_output_writable("/tmp/prefix/s3://bucket/key")
+
+        assert job.spark is not None
+        jvm = cast("Any", job.spark._jvm)
+        jvm.java.net.URI.assert_called_once_with("/tmp/prefix/s3://bucket/key")
 
     def testRaisesPermissionErrorWhenMkdirsFails(self):
         job = self._ConcreteJob()
