@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Self, cast
 
 from overture_spark import SparkPlatform, getSparkSedonaSession
+from overture_spark.hadoop_fs import to_s3a
 from overture_spark.plan import DEFAULT_MAX_PLAN_CHARS, PlanTooLargeError, plan_size
 from overture_spark.test_area import filter_df_to_area, validate_area
 
@@ -166,12 +167,20 @@ class SparkSedonaJob(ABC):
         self.result.data[key] = value
 
     def check_output_writable(self, output_path: str) -> None:
-        """Verify that the output path is writable before starting processing."""
+        """Verify that the output path is writable before starting processing.
+
+        Args:
+            output_path: The output URI or local path to verify.
+
+        Raises:
+            RuntimeError: If the Spark session is not initialized.
+            PermissionError: If the output directory or write probe cannot be created.
+        """
         if self.spark is None:
             raise RuntimeError(
                 "Spark session is not initialized; call init_spark_for_platform() first"
             )
-        output_path = output_path.replace("s3://", "s3a://")
+        output_path = to_s3a(output_path)
         self.log(f"Checking output path is writable: {output_path}")
         jvm = cast("Any", self.spark._jvm)
         uri = jvm.java.net.URI(output_path)
@@ -278,10 +287,18 @@ class SparkSedonaJob(ABC):
         default_value: Any = None,
         is_required: bool = True,
     ) -> Any:
-        """Return the param, or default_value when it is unset (see is_unset).
+        """Return a job parameter.
 
-        Raises MissingParameterError when a required param and its default
-        are both unset.
+        Args:
+            param_name: The parameter name to read.
+            default_value: The value to use when the parameter is unset.
+            is_required: Whether to raise when the parameter and default are unset.
+
+        Returns:
+            The parameter value, or ``default_value`` when the parameter is unset.
+
+        Raises:
+            MissingParameterError: If the parameter is required and remains unset.
         """
         params = (self.result.params if self.result else None) or {}
         value: Any = params.get(param_name)
@@ -293,7 +310,7 @@ class SparkSedonaJob(ABC):
             return default_value
 
         if isinstance(value, str):
-            value = value.strip().replace("s3://", "s3a://")
+            value = to_s3a(value.strip())
         return value
 
     def get_bool_param(self, param_name: str, default_value: bool) -> bool:

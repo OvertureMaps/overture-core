@@ -15,6 +15,7 @@ from overture_spark.hadoop_fs import (
     list_files,
     read_json,
     read_text,
+    to_s3a,
     write_text,
 )
 
@@ -26,6 +27,20 @@ except ImportError:
 needs_spark = pytest.mark.skipif(
     pyspark is None, reason="pyspark not installed; requires the sql-spark extra"
 )
+
+
+@pytest.mark.parametrize(
+    ("uri", "expected"),
+    [
+        ("s3://bkt/tmp/x", "s3a://bkt/tmp/x"),
+        ("s3a://bkt/tmp/x", "s3a://bkt/tmp/x"),
+        ("file:///tmp/x", "file:///tmp/x"),
+        ("/tmp/x", "/tmp/x"),
+        ("prefix/s3://bkt/tmp/x", "prefix/s3://bkt/tmp/x"),
+    ],
+)
+def test_to_s3a(uri: str, expected: str):
+    assert to_s3a(uri) == expected
 
 
 @pytest.fixture(scope="module")
