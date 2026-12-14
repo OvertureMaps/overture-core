@@ -98,7 +98,25 @@ def separate_passing_and_failing_rows(
     if not checks:
         raise ValueError("at least one RowCheck is required")
     previous_hit = _find_hit_column(df)
-    if previous_hit is not None:
+    previous_metadata = _find_original_metadata_columns(df)
+    previous_metadata = _find_original_metadata_columns(df)
+    if previous_metadata is not None:
+        previous_violation_name, previous_severity, previous_context = previous_metadata
+        df = (
+            df.withColumn(
+                "violation_name",
+                F.col(previous_violation_name),
+            )
+            .withColumn(
+                "severity",
+                F.col(previous_severity),
+            )
+            .withColumn(
+                "context",
+                F.col(previous_context),
+            )
+        )
+    elif previous_hit is not None:
         df = (
             df.withColumn(
                 "violation_name",
@@ -112,8 +130,14 @@ def separate_passing_and_failing_rows(
                 "context",
                 F.col(f"{previous_hit}.original_context"),
             )
-            .drop(previous_hit)
         )
+    drop_columns: list[str] = []
+    if previous_hit is not None:
+        drop_columns.append(previous_hit)
+    if previous_metadata is not None:
+        drop_columns.extend(previous_metadata)
+    if drop_columns:
+        df = df.drop(*drop_columns)
     for check in checks:
         _require_valid_check(df, check)
     hit, *flags, context_column = _unused_column_names(df, _HIT, len(checks) + 2)
@@ -125,6 +149,13 @@ def separate_passing_and_failing_rows(
     )
     original_severity = F.col("severity") if "severity" in df.columns else F.lit(None)
     original_context = F.col("context") if "context" in df.columns else F.lit(None)
+    original_violation_name_column = _unused_column_names(
+        df, f"{_HIT}_original_violation_name", 1
+    )[0]
+    original_severity_column = _unused_column_names(df, f"{_HIT}_original_severity", 1)[
+        0
+    ]
+    original_context_column = _unused_column_names(df, f"{_HIT}_original_context", 1)[0]
     hits = F.array(
         *[
             _hit(
@@ -145,6 +176,9 @@ def separate_passing_and_failing_rows(
         .withColumn("violation_name", F.col(f"{hit}.violation_name"))
         .withColumn("severity", F.col(f"{hit}.severity"))
         .withColumn("context", F.col(context_column))
+        .withColumn(original_violation_name_column, original_violation_name)
+        .withColumn(original_severity_column, original_severity)
+        .withColumn(original_context_column, original_context)
         .drop(*flags, context_column)
     )
     any_fails = " OR ".join(f"COALESCE({c.fails_when}, false)" for c in checks)
@@ -226,6 +260,39 @@ def _find_hit_column(df: "DataFrame") -> str | None:
                 name = field.name
                 if isinstance(name, str):
                     return name
+    return None
+
+
+def _find_original_metadata_columns(
+    df: "DataFrame",
+) -> tuple[str, str, str] | None:
+    """Find original-value scratch columns from a prior separation call."""
+    violation_name = next(
+        (
+            name
+            for name in df.columns
+            if name.lower().startswith(f"{_HIT}_original_violation_name")
+        ),
+        None,
+    )
+    severity = next(
+        (
+            name
+            for name in df.columns
+            if name.lower().startswith(f"{_HIT}_original_severity")
+        ),
+        None,
+    )
+    context = next(
+        (
+            name
+            for name in df.columns
+            if name.lower().startswith(f"{_HIT}_original_context")
+        ),
+        None,
+    )
+    if violation_name and severity and context:
+        return violation_name, severity, context
     return None
 
 
@@ -387,8 +454,25 @@ def _shape_as_violation_rows(
     import pyspark.sql.functions as F
 
     hit_column = _find_hit_column(failing)
+    original_metadata = _find_original_metadata_columns(failing)
     identifier_input = failing
-    if hit_column is not None:
+    if original_metadata is not None:
+        original_violation_name, original_severity, original_context = original_metadata
+        identifier_input = (
+            failing.withColumn(
+                "violation_name",
+                F.col(original_violation_name),
+            )
+            .withColumn(
+                "severity",
+                F.col(original_severity),
+            )
+            .withColumn(
+                "context",
+                F.col(original_context),
+            )
+        )
+    elif hit_column is not None:
         identifier_input = (
             failing.withColumn(
                 "violation_name",
