@@ -11,6 +11,7 @@ from overture_spark.entity_violations.merge import (
 from overture_spark.iceberg.tables import (
     _verify_namespace_exists,
     create_iceberg_table,
+    maintain_iceberg_table,
 )
 from overture_spark.entity_violations.row_check import invalid_geometry_check
 from overture_spark.entity_violations.row_check import (
@@ -136,6 +137,20 @@ def test_create_fast_forward_table_preserves_ddl():
     ddl = create_calls[0]
     assert "catalog.violations.entity_fast_forward" in ddl
     assert "PARTITIONED BY (violation_name)" in ddl
+
+
+def test_maintain_iceberg_table_uses_generic_catalog_database_table():
+    spark = make_spark()
+    maintain_iceberg_table(
+        spark,
+        "catalog.database.table",
+    )
+    sql_calls = [c.args[0] for c in spark.sql.call_args_list]
+    maintenance_calls = [sql for sql in sql_calls if "CALL catalog.system." in sql]
+    assert len(maintenance_calls) == 3
+    assert "expire_snapshots(table => 'database.table')" in maintenance_calls[0]
+    assert "rewrite_data_files(table => 'database.table')" in maintenance_calls[1]
+    assert "rewrite_manifests(table => 'database.table')" in maintenance_calls[2]
 
 
 @pytest.mark.spark
@@ -302,6 +317,31 @@ def test_repeated_separation_preserves_context_and_identifiers(spark):
         ),
     ).collect()
     assert [(row.id, row.severity) for row in shaped] == [("x", 1)]
+
+
+@pytest.mark.spark
+@needs_spark
+def test_hit_struct_carries_explicit_metadata_marker(spark):
+    df = spark.createDataFrame(
+        [(1, bytearray(b"\x01"))],
+        "id int, geometry binary",
+    )
+    _, failing = separate_passing_and_failing_rows(
+        df,
+        [RowCheck("c", "id = 1")],
+    )
+    from pyspark.sql.types import StructType
+
+    hit_column = next(
+        (
+            field.name
+            for field in failing.schema.fields
+            if isinstance(field.dataType, StructType)
+            and "__overture_row_check_metadata"
+            in {nested.name for nested in field.dataType.fields}
+        )
+    )
+    assert hit_column is not None
 
 
 @pytest.mark.spark

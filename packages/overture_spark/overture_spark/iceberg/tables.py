@@ -123,3 +123,37 @@ def create_iceberg_table(
     )
     result.collect()
     return result
+
+
+def maintain_iceberg_table(
+    spark: "SparkSession",
+    table_name: str,
+) -> None:
+    """Run standard Spark Iceberg maintenance procedures for one table.
+
+    Args:
+        spark: Active Spark session with Iceberg catalog configured.
+        table_name: Fully qualified Iceberg table name, such as
+            ``catalog.database.table``.
+
+    Raises:
+        RuntimeError: If namespace resolution or a maintenance procedure fails.
+    """
+    _verify_namespace_exists(spark, table_name)
+    parts = table_name.split(".")
+    if len(parts) >= 3:
+        catalog = parts[0]
+        database_table = ".".join(parts[1:])
+    else:
+        catalog = "iceberg_catalog"
+        database_table = table_name
+
+    spark.sql(
+        f"CALL {catalog}.system.expire_snapshots(table => '{database_table}')"
+    ).collect()
+    spark.sql(
+        f"CALL {catalog}.system.rewrite_data_files(table => '{database_table}')"
+    ).collect()
+    spark.sql(
+        f"CALL {catalog}.system.rewrite_manifests(table => '{database_table}')"
+    ).collect()

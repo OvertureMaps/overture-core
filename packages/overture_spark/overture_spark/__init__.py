@@ -338,4 +338,5 @@ from overture_spark.entity_violations import (  # noqa: E402
 from overture_spark.iceberg import (  # noqa: E402
     create_iceberg_table as create_iceberg_table,
     get_spark_schema as get_spark_schema,
+    maintain_iceberg_table as maintain_iceberg_table,
 )
