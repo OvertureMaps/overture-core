@@ -286,15 +286,22 @@ def invalid_geometry_check(
     Returns:
         A Spark-bound row check for invalid or empty geometry.
     """
-    from overture_core.entity_violations.row_check import (
-        invalid_geometry_check as core_invalid_geometry_check,
+    geom = f"ST_GeomFromWKB({geometry})"
+    reduced = (
+        geom
+        if precision is None
+        else f"ST_ReducePrecision(ST_MakeValid({geom}), {precision})"
     )
-
-    return core_invalid_geometry_check(
+    reason = (
+        f"CASE WHEN {geom} IS NULL THEN 'Null geometry'"
+        f" WHEN NOT ST_IsValid({geom}) THEN ST_IsValidReason({geom})"
+        " ELSE 'Empty geometry' END"
+    )
+    entries = {"reason": reason, **(context or {})}
+    return RowCheck.fails_unless(
         name,
-        geometry,
-        precision=precision,
-        context=context,
+        f"ST_IsValid({geom}) AND NOT ST_IsEmpty({reduced})",
+        context="map(" + ", ".join(f"'{k}', {v}" for k, v in entries.items()) + ")",
     )
 
 

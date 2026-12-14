@@ -1,110 +1,99 @@
-"""Engine-neutral Violation Store data contracts."""
+"""Literal, engine-neutral Violation Store table contracts."""
 
-from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, NotRequired, TypedDict
 
-
-ViolationStoreFieldKind = Literal["string", "binary", "integer", "struct"]
+FieldType = Literal["string", "binary", "integer", "struct"]
 
 
-@dataclass(frozen=True)
-class ViolationStoreField:
-    """One field in a Violation Store row.
-
-    Attributes:
-        name: Field name.
-        kind: Engine-neutral field type.
-        nullable: Whether the field accepts null values.
-        fields: Nested fields for struct types.
-    """
+class FieldSpec(TypedDict):
+    """One field in an Iceberg table contract."""
 
     name: str
-    kind: ViolationStoreFieldKind
+    type: FieldType
     nullable: bool
-    fields: tuple["ViolationStoreField", ...] = ()
+    fields: NotRequired[tuple["FieldSpec", ...]]
 
 
-@dataclass(frozen=True)
-class ViolationCounterpart:
-    """Counterpart identity included with a violation row.
+class IcebergTableContract(TypedDict):
+    """Literal schema and execution metadata for an Iceberg table."""
 
-    Attributes:
-        dataset: Counterpart dataset name.
-        id: Counterpart entity identifier.
-        version: Counterpart entity version.
-    """
-
-    dataset: str | None = None
-    id: str | None = None
-    version: str | None = None
+    fields: tuple[FieldSpec, ...]
+    partition_by: tuple[str, ...]
+    properties: tuple[tuple[str, str], ...]
+    merge_key: tuple[str, ...]
+    update_columns: tuple[str, ...]
 
 
-@dataclass(frozen=True)
-class FeatureViolation:
-    """One row in the entity violations Violation Store table.
-
-    Attributes:
-        dataset: Source dataset name.
-        violation_name: Rule that produced the violation.
-        id: Violating entity identifier.
-        version: Violating entity version.
-        severity: Violation severity.
-        geometry: Entity geometry in WKB form.
-        context: Engine-rendered violation context.
-        counterpart: Optional counterpart identity.
-    """
-
-    dataset: str
-    violation_name: str
-    id: str
-    version: str | None
-    severity: int
-    geometry: bytes
-    context: str | None
-    counterpart: ViolationCounterpart | None = None
-
-
-COUNTERPART_FIELDS = (
-    ViolationStoreField("dataset", "string", True),
-    ViolationStoreField("id", "string", True),
-    ViolationStoreField("version", "string", True),
+COUNTERPART_FIELDS: tuple[FieldSpec, ...] = (
+    {"name": "dataset", "type": "string", "nullable": True},
+    {"name": "id", "type": "string", "nullable": True},
+    {"name": "version", "type": "string", "nullable": True},
 )
 
-FEATURE_VIOLATIONS_FIELDS = (
-    ViolationStoreField("dataset", "string", False),
-    ViolationStoreField("violation_name", "string", False),
-    ViolationStoreField("id", "string", False),
-    ViolationStoreField("version", "string", True),
-    ViolationStoreField("severity", "integer", False),
-    ViolationStoreField("geometry", "binary", False),
-    ViolationStoreField("context", "string", True),
-    ViolationStoreField("counterpart", "struct", True, COUNTERPART_FIELDS),
+FEATURE_VIOLATIONS_FIELDS: tuple[FieldSpec, ...] = (
+    {"name": "dataset", "type": "string", "nullable": False},
+    {"name": "violation_name", "type": "string", "nullable": False},
+    {"name": "id", "type": "string", "nullable": False},
+    {"name": "version", "type": "string", "nullable": True},
+    {"name": "severity", "type": "integer", "nullable": False},
+    {"name": "geometry", "type": "binary", "nullable": False},
+    {"name": "context", "type": "string", "nullable": True},
+    {
+        "name": "counterpart",
+        "type": "struct",
+        "nullable": True,
+        "fields": COUNTERPART_FIELDS,
+    },
 )
 
-ENTITY_FAST_FORWARD_FIELDS = (
-    ViolationStoreField("dataset", "string", True),
-    ViolationStoreField("violation_name", "string", True),
-    ViolationStoreField("id", "string", True),
-    ViolationStoreField("version", "string", True),
-    ViolationStoreField("status", "string", True),
-    ViolationStoreField("created_by", "string", True),
-    ViolationStoreField("created_date", "string", True),
+ENTITY_FAST_FORWARD_FIELDS: tuple[FieldSpec, ...] = (
+    {"name": "dataset", "type": "string", "nullable": True},
+    {"name": "violation_name", "type": "string", "nullable": True},
+    {"name": "id", "type": "string", "nullable": True},
+    {"name": "version", "type": "string", "nullable": True},
+    {"name": "status", "type": "string", "nullable": True},
+    {"name": "created_by", "type": "string", "nullable": True},
+    {"name": "created_date", "type": "string", "nullable": True},
 )
 
+FEATURE_VIOLATIONS_CONTRACT: IcebergTableContract = {
+    "fields": FEATURE_VIOLATIONS_FIELDS,
+    "partition_by": ("violation_name", "bucket(20, dataset)"),
+    "properties": (
+        ("vacuum_max_snapshot_age_seconds", "2592000"),
+        ("format", "parquet"),
+        ("write_compression", "zstd"),
+    ),
+    "merge_key": ("dataset", "violation_name", "id", "version", "counterpart"),
+    "update_columns": ("severity", "geometry", "context"),
+}
 
-def get_feature_violations_contract() -> tuple[ViolationStoreField, ...]:
-    """Return the engine-neutral contract for entity violation rows.
+ENTITY_FAST_FORWARD_CONTRACT: IcebergTableContract = {
+    "fields": ENTITY_FAST_FORWARD_FIELDS,
+    "partition_by": ("violation_name",),
+    "properties": (
+        ("vacuum_max_snapshot_age_seconds", "2592000"),
+        ("format", "parquet"),
+        ("write_compression", "zstd"),
+    ),
+    "merge_key": (),
+    "update_columns": (),
+}
+
+
+def get_feature_violations_contract() -> IcebergTableContract:
+    """Return the literal contract for entity violation rows.
 
     Returns:
-        Field definitions and nullability for entity violation rows.
+        Field definitions, partitioning, properties, and merge metadata.
     """
-    return FEATURE_VIOLATIONS_FIELDS
+    return FEATURE_VIOLATIONS_CONTRACT
 
 
-def get_entity_fast_forward_contract() -> tuple[ViolationStoreField, ...]:
-    """Return the engine-neutral contract for entity fast-forward rows.
+def get_entity_fast_forward_contract() -> IcebergTableContract:
+    """Return the literal contract for entity fast-forward rows.
 
     Returns:
-        Field definitions and nullability for entity fast-forward rows.
+        Field definitions, partitioning, and table properties.
     """
-    return ENTITY_FAST_FORWARD_FIELDS
+    return ENTITY_FAST_FORWARD_CONTRACT

@@ -13,6 +13,7 @@ from overture_spark.entity_violations.tables import (
     create_entity_fast_forward_table,
     create_entity_violations_table,
 )
+from overture_spark.entity_violations.row_check import invalid_geometry_check
 
 try:
     import pyspark  # noqa: F401
@@ -115,6 +116,16 @@ def test_one_row_per_key_highest_severity():
     sql = one_row_per_key_sql("v_violations")
     assert "PARTITION BY" in sql
     assert "ORDER BY severity DESC, context, geometry" in sql
+
+
+def test_invalid_geometry_check_is_spark_bound():
+    check = invalid_geometry_check(
+        "invalid",
+        precision=7,
+        context={"row": "CAST(id AS STRING)"},
+    )
+    assert "ST_ReducePrecision" in check.fails_when
+    assert "'row', CAST(id AS STRING)" in check.context
 
 
 @needs_spark

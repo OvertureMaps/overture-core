@@ -4,9 +4,8 @@ import pytest
 
 from overture_core.entity_violations import (
     ENTITY_FAST_FORWARD_FIELDS,
+    FEATURE_VIOLATIONS_CONTRACT,
     FEATURE_VIOLATIONS_FIELDS,
-    FeatureViolation,
-    ViolationCounterpart,
     get_entity_fast_forward_contract,
     get_feature_violations_contract,
     parse_csv_list,
@@ -15,13 +14,12 @@ from overture_core.entity_violations import (
     RowCheck,
     ViolatingEntityIdentifier,
     identify_by_first_source,
-    invalid_geometry_check,
 )
 
 
 def test_feature_violation_contract_preserves_fields_and_nullability():
     contract = get_feature_violations_contract()
-    assert tuple(field.name for field in contract) == (
+    assert tuple(field["name"] for field in contract["fields"]) == (
         "dataset",
         "violation_name",
         "id",
@@ -31,7 +29,7 @@ def test_feature_violation_contract_preserves_fields_and_nullability():
         "context",
         "counterpart",
     )
-    assert tuple(field.nullable for field in contract) == (
+    assert tuple(field["nullable"] for field in contract["fields"]) == (
         False,
         False,
         False,
@@ -41,11 +39,29 @@ def test_feature_violation_contract_preserves_fields_and_nullability():
         True,
         True,
     )
-    assert contract[-1].fields == FEATURE_VIOLATIONS_FIELDS[-1].fields
+    assert contract["partition_by"] == (
+        "violation_name",
+        "bucket(20, dataset)",
+    )
+    assert contract["properties"] == (
+        ("vacuum_max_snapshot_age_seconds", "2592000"),
+        ("format", "parquet"),
+        ("write_compression", "zstd"),
+    )
+    assert contract["merge_key"] == (
+        "dataset",
+        "violation_name",
+        "id",
+        "version",
+        "counterpart",
+    )
+    assert contract["fields"] == FEATURE_VIOLATIONS_FIELDS
+    assert contract == FEATURE_VIOLATIONS_CONTRACT
 
 
 def test_fast_forward_contract_preserves_fields():
-    assert tuple(field.name for field in get_entity_fast_forward_contract()) == (
+    contract = get_entity_fast_forward_contract()
+    assert tuple(field["name"] for field in contract["fields"]) == (
         "dataset",
         "violation_name",
         "id",
@@ -54,24 +70,10 @@ def test_fast_forward_contract_preserves_fields():
         "created_by",
         "created_date",
     )
-    assert get_entity_fast_forward_contract() == ENTITY_FAST_FORWARD_FIELDS
-
-
-def test_feature_violation_and_counterpart_are_frozen_values():
-    counterpart = ViolationCounterpart("OpenStreetMap", "123", "1")
-    row = FeatureViolation(
-        "OpenStreetMap",
-        "invalid",
-        "123",
-        "1",
-        1,
-        b"\x01",
-        '{"reason":"bad"}',
-        counterpart,
-    )
-    assert row.counterpart == counterpart
-    with pytest.raises(AttributeError):
-        row.severity = 2  # ty: ignore[invalid-assignment]
+    assert contract["partition_by"] == ("violation_name",)
+    assert contract["fields"] == ENTITY_FAST_FORWARD_FIELDS
+    assert contract["merge_key"] == ()
+    assert contract["update_columns"] == ()
 
 
 def test_parse_csv_list():
@@ -107,19 +109,11 @@ def test_row_check_validates_names_and_expressions(name, expression):
         RowCheck(name, expression)
 
 
-def test_identifier_and_geometry_checks():
+def test_identifier_reads_first_source():
     identifier = identify_by_first_source()
     assert identifier.dataset == "sources[0].dataset"
     assert identifier.id == "id"
     assert identifier.version == "sources[0].update_time"
-
-    check = invalid_geometry_check(
-        "invalid",
-        precision=7,
-        context={"row": "CAST(id AS STRING)"},
-    )
-    assert "ST_ReducePrecision" in check.fails_when
-    assert "'row', CAST(id AS STRING)" in check.context
 
 
 def test_identifier_validates_expressions():

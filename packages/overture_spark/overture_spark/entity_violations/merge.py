@@ -2,13 +2,19 @@
 
 from typing import TYPE_CHECKING
 
+from overture_core.entity_violations.contract import (
+    get_feature_violations_contract,
+)
 from overture_core.entity_violations import parse_csv_list as _parse_csv_list
 
 if TYPE_CHECKING:
     from pyspark.sql import DataFrame, SparkSession
 
-_VIOLATION_COLUMNS = (
-    "dataset, violation_name, id, version, severity, geometry, context, counterpart"
+_CONTRACT = get_feature_violations_contract()
+_VIOLATION_COLUMNS = ", ".join(field["name"] for field in _CONTRACT["fields"])
+_INSERT_COLUMNS = _VIOLATION_COLUMNS
+_UPDATE_COLUMNS = ",\n                ".join(
+    f"{column} = s.{column}" for column in _CONTRACT["update_columns"]
 )
 
 parse_csv_list = _parse_csv_list
@@ -23,6 +29,12 @@ def one_row_per_key_sql(view_name: str) -> str:
     Returns:
         Spark SQL selecting one row per MERGE key.
     """
+    partition_keys = ",\n                        ".join(
+        "IF(counterpart.id IS NULL, NULL, counterpart)"
+        if column == "counterpart"
+        else column
+        for column in _CONTRACT["merge_key"]
+    )
     return f"""
         SELECT {_VIOLATION_COLUMNS}
         FROM (
@@ -30,11 +42,7 @@ def one_row_per_key_sql(view_name: str) -> str:
                 {_VIOLATION_COLUMNS},
                 row_number() OVER (
                     PARTITION BY
-                        dataset,
-                        violation_name,
-                        id,
-                        version,
-                        IF(counterpart.id IS NULL, NULL, counterpart)
+                        {partition_keys}
                     ORDER BY severity DESC, context, geometry
                 ) AS _key_rank
             FROM {view_name}
@@ -62,10 +70,11 @@ def merge_violations(
     """
     when_matched = "WHEN MATCHED THEN"
     if skip_unchanged_updates:
-        when_matched = """WHEN MATCHED AND NOT (
-                v.severity <=> s.severity
-                AND v.context <=> s.context
-                AND v.geometry <=> s.geometry
+        unchanged = "\n                AND ".join(
+            f"v.{column} <=> s.{column}" for column in _CONTRACT["update_columns"]
+        )
+        when_matched = f"""WHEN MATCHED AND NOT (
+                {unchanged}
             ) THEN"""
 
     merge_result = spark.sql(
@@ -86,12 +95,10 @@ def merge_violations(
             AND v.dataset <=> s.dataset
         {when_matched}
             UPDATE SET
-                severity = s.severity,
-                geometry = s.geometry,
-                context = s.context
+                {_UPDATE_COLUMNS}
         WHEN NOT MATCHED THEN
-            INSERT (dataset, violation_name, id, version, severity, geometry, context, counterpart)
-            VALUES (s.dataset, s.violation_name, s.id, s.version, s.severity, s.geometry, s.context, s.counterpart)
+            INSERT ({_INSERT_COLUMNS})
+            VALUES ({", ".join(f"s.{field['name']}" for field in _CONTRACT["fields"])})
         """
     )
     merge_result.collect()

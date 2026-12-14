@@ -2,6 +2,13 @@
 
 from typing import TYPE_CHECKING
 
+from overture_core.entity_violations.contract import (
+    FieldSpec,
+    IcebergTableContract,
+    get_entity_fast_forward_contract,
+    get_feature_violations_contract,
+)
+
 if TYPE_CHECKING:
     from pyspark.sql import DataFrame, SparkSession
 
@@ -35,6 +42,33 @@ def _verify_namespace_exists(spark: "SparkSession", table_name: str) -> None:
         ) from e
 
 
+def _ddl_type(field: FieldSpec) -> str:
+    kind = field["type"]
+    if kind == "string":
+        return "STRING"
+    if kind == "binary":
+        return "BINARY"
+    if kind == "integer":
+        return "INT"
+    nested = field.get("fields", ())
+    return (
+        "STRUCT<"
+        + ", ".join(f"{child['name']}: {_ddl_type(child)}" for child in nested)
+        + ">"
+    )
+
+
+def _ddl_table(contract: IcebergTableContract) -> tuple[str, str, str]:
+    columns = ",\n            ".join(
+        f"{field['name']} {_ddl_type(field)}" for field in contract["fields"]
+    )
+    partition_by = ", ".join(contract["partition_by"])
+    properties = ",\n            ".join(
+        f"'{name}'='{value}'" for name, value in contract["properties"]
+    )
+    return columns, partition_by, properties
+
+
 def create_entity_violations_table(
     spark: "SparkSession", table_name: str
 ) -> "DataFrame":
@@ -51,24 +85,17 @@ def create_entity_violations_table(
         RuntimeError: If the namespace cannot be resolved.
     """
     _verify_namespace_exists(spark, table_name)
+    contract = get_feature_violations_contract()
+    columns, partition_by, properties = _ddl_table(contract)
 
     result = spark.sql(
         f"""
         CREATE TABLE IF NOT EXISTS {table_name} (
-            dataset STRING,
-            violation_name STRING,
-            id STRING,
-            version STRING,
-            severity INT,
-            geometry BINARY,
-            context STRING,
-            counterpart STRUCT<dataset: STRING, id: STRING, version: STRING>
+            {columns}
         ) USING iceberg
-        PARTITIONED BY (violation_name, bucket(20, dataset))
+        PARTITIONED BY ({partition_by})
         TBLPROPERTIES (
-            'vacuum_max_snapshot_age_seconds'='2592000',
-            'format'='parquet',
-            'write_compression'='zstd'
+            {properties}
         )
     """
     )
@@ -92,23 +119,17 @@ def create_entity_fast_forward_table(
         RuntimeError: If the namespace cannot be resolved.
     """
     _verify_namespace_exists(spark, table_name)
+    contract = get_entity_fast_forward_contract()
+    columns, partition_by, properties = _ddl_table(contract)
 
     result = spark.sql(
         f"""
         CREATE TABLE IF NOT EXISTS {table_name} (
-            dataset STRING,
-            violation_name STRING,
-            id STRING,
-            version STRING,
-            status STRING,
-            created_by STRING,
-            created_date STRING
+            {columns}
         ) USING iceberg
-        PARTITIONED BY (violation_name)
+        PARTITIONED BY ({partition_by})
         TBLPROPERTIES (
-            'vacuum_max_snapshot_age_seconds'='2592000',
-            'format'='parquet',
-            'write_compression'='zstd'
+            {properties}
         )
     """
     )
