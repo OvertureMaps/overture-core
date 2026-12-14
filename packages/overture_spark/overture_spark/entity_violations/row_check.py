@@ -75,8 +75,9 @@ def report_and_drop_failing_rows(
     passing, failing = separate_passing_and_failing_rows(df, checks)
     try:
         _overwrite_partitions(failing, [c.name for c in checks], path, violating_entity)
-    finally:
+    except Exception:
         unpersist_row_check_cache(passing, failing)
+        raise
     return passing
 
 
@@ -120,6 +121,9 @@ def unpersist_row_check_cache(*dataframes: "DataFrame") -> None:
         unpersist = getattr(cache, "unpersist", None)
         if callable(unpersist):
             unpersist()
+    for df in dataframes:
+        if hasattr(df, "_overture_row_check_cache"):
+            delattr(df, "_overture_row_check_cache")
 
 
 def separate_passing_and_failing_rows(

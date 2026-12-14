@@ -140,6 +140,45 @@ def test_report_helper_releases_row_check_cache_on_write_failure(monkeypatch):
     cleanup.assert_called_once_with(passing, failing)
 
 
+def test_report_helper_preserves_row_check_cache_for_lazy_passing_output(
+    monkeypatch,
+):
+    import overture_spark.entity_violations.row_check as row_check_module
+
+    passing = MagicMock()
+    failing = MagicMock()
+    cleanup = MagicMock()
+    monkeypatch.setattr(
+        row_check_module,
+        "separate_passing_and_failing_rows",
+        lambda _df, _checks: (passing, failing),
+    )
+    monkeypatch.setattr(
+        row_check_module,
+        "_overwrite_partitions",
+        lambda _failing, _names, _path, _entity: None,
+    )
+    monkeypatch.setattr(
+        row_check_module,
+        "unpersist_row_check_cache",
+        cleanup,
+    )
+
+    result = report_and_drop_failing_rows(
+        MagicMock(),
+        [RowCheck("bad", "id = 1")],
+        "s3://bucket/path",
+        ViolatingEntityIdentifier(
+            dataset="dataset",
+            id="id",
+            version="version",
+        ),
+    )
+
+    assert result is passing
+    cleanup.assert_not_called()
+
+
 def test_entity_violations_update_job_owns_table_merge_and_metrics(monkeypatch):
     import overture_spark.entity_violations.update as update_module
 
