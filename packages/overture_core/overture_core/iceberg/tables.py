@@ -17,7 +17,18 @@ from typing import Literal, NotRequired, TypeGuard, TypedDict, get_args
 from overture_core.iceberg.catalog import CatalogAlias
 
 DevPrefix = Literal["table", "database", "none"]
-FieldType = Literal["string", "binary", "integer", "struct"]
+FieldType = Literal[
+    "string",
+    "binary",
+    "integer",
+    "long",
+    "boolean",
+    "timestamp",
+    "double",
+    "array",
+    "map",
+    "struct",
+]
 
 _REQUIRED_FIELDS = frozenset({"catalog", "database", "table", "dev_prefix"})
 _OPTIONAL_FIELDS = frozenset(
@@ -46,6 +57,9 @@ class FieldSpec(TypedDict):
     type: FieldType
     nullable: bool
     fields: NotRequired[tuple["FieldSpec", ...]]
+    element_type: NotRequired[FieldType]
+    key_type: NotRequired[FieldType]
+    value_type: NotRequired[FieldType]
 
 
 @dataclass(frozen=True)
@@ -105,7 +119,18 @@ def _parse_fields(raw: object, label: str) -> tuple[FieldSpec, ...]:
         if not isinstance(entry, dict):
             raise ValueError(f"{field_label}: expected a field")
         missing = sorted({"name", "type", "nullable"} - entry.keys())
-        unknown = sorted(entry.keys() - {"name", "type", "nullable", "fields"})
+        unknown = sorted(
+            entry.keys()
+            - {
+                "name",
+                "type",
+                "nullable",
+                "fields",
+                "element_type",
+                "key_type",
+                "value_type",
+            }
+        )
         if missing or unknown:
             raise ValueError(
                 f"{field_label}: missing keys {missing}, unknown keys {unknown}"
@@ -119,9 +144,29 @@ def _parse_fields(raw: object, label: str) -> tuple[FieldSpec, ...]:
             raise ValueError(f"{field_label}.nullable must be a boolean")
         field: FieldSpec = {"name": name, "type": kind, "nullable": nullable}
         if "fields" in entry:
-            if kind != "struct":
-                raise ValueError(f"{field_label}: nested fields require type 'struct'")
+            if kind not in ("struct", "array"):
+                raise ValueError(
+                    f"{field_label}: nested fields require type 'struct' or 'array'"
+                )
+            if kind == "array" and entry.get("element_type") != "struct":
+                raise ValueError(
+                    f"{field_label}: nested array fields require element_type 'struct'"
+                )
             field["fields"] = _parse_fields(entry["fields"], f"{field_label}.fields")
+        if kind == "array":
+            element_type = entry.get("element_type")
+            if not isinstance(element_type, str) or not _is_field_type(element_type):
+                raise ValueError(f"{field_label}.element_type is unknown")
+            field["element_type"] = element_type
+        if kind == "map":
+            key_type = entry.get("key_type")
+            value_type = entry.get("value_type")
+            if not isinstance(key_type, str) or not _is_field_type(key_type):
+                raise ValueError(f"{field_label}.key_type is unknown")
+            if not isinstance(value_type, str) or not _is_field_type(value_type):
+                raise ValueError(f"{field_label}.value_type is unknown")
+            field["key_type"] = key_type
+            field["value_type"] = value_type
         fields.append(field)
     return tuple(fields)
 
@@ -244,6 +289,12 @@ def _copy_field(field: FieldSpec) -> FieldSpec:
     }
     if "fields" in field:
         copied["fields"] = tuple(_copy_field(nested) for nested in field["fields"])
+    if "element_type" in field:
+        copied["element_type"] = field["element_type"]
+    if "key_type" in field:
+        copied["key_type"] = field["key_type"]
+    if "value_type" in field:
+        copied["value_type"] = field["value_type"]
     return copied
 
 

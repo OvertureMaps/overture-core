@@ -141,6 +141,47 @@ class TestTableSpec:
         spec = TableSpec("t", "iceberg_catalog", "corpus_{theme}", "{kind}", "none")
         assert spec.placeholders == {"theme", "kind"}
 
+    def test_osm_history_spec_preserves_full_schema(self):
+        from overture_core.iceberg.tables import table_spec
+
+        spec = table_spec("osm_history")
+        assert tuple(field["name"] for field in spec.fields) == (
+            "id",
+            "type",
+            "version",
+            "visible",
+            "timestamp",
+            "changeset",
+            "uid",
+            "user",
+            "tags",
+            "lat",
+            "lon",
+            "refs",
+            "members",
+            "is_latest",
+            "is_last_visible",
+            "latest_ts",
+            "geometry",
+        )
+        assert spec.partition_by == ("type", "bucket(128, id)")
+        assert dict(spec.properties) == {
+            "vacuum_max_snapshot_age_seconds": "2592000",
+            "format": "parquet",
+            "write_compression": "zstd",
+            "write.distribution-mode": "hash",
+        }
+        tags = next(field for field in spec.fields if field["name"] == "tags")
+        assert (tags["key_type"], tags["value_type"]) == ("string", "string")
+        refs = next(field for field in spec.fields if field["name"] == "refs")
+        assert refs["element_type"] == "long"
+        members = next(field for field in spec.fields if field["name"] == "members")
+        assert tuple(field["name"] for field in members["fields"]) == (
+            "type",
+            "ref",
+            "role",
+        )
+
     def test_table_spec_returns_mutable_field_copy(self):
         from overture_core.iceberg.tables import table_spec
 

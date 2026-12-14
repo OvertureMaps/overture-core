@@ -1,11 +1,20 @@
 """Generic Spark Iceberg DDL for registered table specs."""
 
 from typing import TYPE_CHECKING
+from collections.abc import Mapping
 
 from overture_core.iceberg.tables import FieldSpec, TableSpec, table_spec
 
 if TYPE_CHECKING:
     from pyspark.sql import DataFrame, SparkSession
+
+
+def _collection_field_type(field: FieldSpec, key: str) -> str:
+    metadata: Mapping[str, object] = field
+    value = metadata.get(key)
+    if not isinstance(value, str):
+        raise ValueError(f"field {field['name']!r} requires {key}")
+    return value
 
 
 def verify_namespace_exists(spark: "SparkSession", table_name: str) -> None:
@@ -48,14 +57,49 @@ def verify_namespace_exists(spark: "SparkSession", table_name: str) -> None:
 _verify_namespace_exists = verify_namespace_exists
 
 
-def _ddl_type(field: FieldSpec) -> str:
-    kind = field["type"]
+def _ddl_scalar_type(kind: str) -> str:
     if kind == "string":
         return "STRING"
     if kind == "binary":
         return "BINARY"
     if kind == "integer":
         return "INT"
+    if kind == "long":
+        return "BIGINT"
+    if kind == "boolean":
+        return "BOOLEAN"
+    if kind == "timestamp":
+        return "TIMESTAMP"
+    if kind == "double":
+        return "DOUBLE"
+    raise ValueError(f"unsupported scalar field type {kind!r}")
+
+
+def _ddl_type(field: FieldSpec) -> str:
+    kind = str(field["type"])
+    if kind in (
+        "string",
+        "binary",
+        "integer",
+        "long",
+        "boolean",
+        "timestamp",
+        "double",
+    ):
+        return _ddl_scalar_type(kind)
+    if kind == "array":
+        element_type = _collection_field_type(field, "element_type")
+        if element_type == "struct":
+            nested = field.get("fields", ())
+            struct = ", ".join(
+                f"{child['name']}: {_ddl_type(child)}" for child in nested
+            )
+            return f"ARRAY<STRUCT<{struct}>>"
+        return f"ARRAY<{_ddl_scalar_type(element_type)}>"
+    if kind == "map":
+        key_type = _collection_field_type(field, "key_type")
+        value_type = _collection_field_type(field, "value_type")
+        return f"MAP<{_ddl_scalar_type(key_type)}, {_ddl_scalar_type(value_type)}>"
     nested = field.get("fields", ())
     return (
         "STRUCT<"

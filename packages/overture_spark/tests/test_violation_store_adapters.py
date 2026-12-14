@@ -150,6 +150,31 @@ def test_create_fast_forward_table_preserves_ddl():
     assert "PARTITIONED BY (violation_name)" in ddl
 
 
+def test_create_osm_history_table_preserves_ddl():
+    spark = make_spark()
+    create_iceberg_table(
+        spark,
+        "catalog.osm.planet_history",
+        "osm_history",
+    )
+    create_calls = [
+        c.args[0]
+        for c in spark.sql.call_args_list
+        if "CREATE TABLE IF NOT EXISTS" in c.args[0]
+    ]
+    assert len(create_calls) == 1
+    ddl = create_calls[0]
+    assert "catalog.osm.planet_history" in ddl
+    assert "id BIGINT" in ddl
+    assert "timestamp TIMESTAMP" in ddl
+    assert "tags MAP<STRING, STRING>" in ddl
+    assert "refs ARRAY<BIGINT>" in ddl
+    assert "members ARRAY<STRUCT<type: STRING, ref: BIGINT, role: STRING>>" in ddl
+    assert "PARTITIONED BY (type, bucket(128, id))" in ddl
+    assert "'write.distribution-mode'='hash'" in ddl
+    assert "'history.expire.max-snapshot-age-ms'='2592000000'" in ddl
+
+
 def test_maintain_iceberg_table_uses_generic_catalog_database_table():
     spark = make_spark()
     maintain_iceberg_table(
@@ -173,6 +198,23 @@ def test_maintain_iceberg_table_requires_explicit_catalog():
         ):
             maintain_iceberg_table(spark, table_name)
     assert spark.sql.call_count == 0
+
+
+@pytest.mark.spark
+@needs_spark
+def test_osm_history_spark_schema_preserves_collection_types(spark):
+    import pyspark.sql.types as T
+
+    from overture_spark.iceberg.schema import get_spark_schema
+
+    schema = get_spark_schema("osm_history")
+    assert isinstance(schema["id"].dataType, T.LongType)
+    assert isinstance(schema["timestamp"].dataType, T.TimestampType)
+    assert isinstance(schema["tags"].dataType, T.MapType)
+    assert isinstance(schema["refs"].dataType, T.ArrayType)
+    assert isinstance(schema["refs"].dataType.elementType, T.LongType)
+    assert isinstance(schema["members"].dataType, T.ArrayType)
+    assert isinstance(schema["members"].dataType.elementType, T.StructType)
 
 
 @pytest.mark.spark
