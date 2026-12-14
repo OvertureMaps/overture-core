@@ -259,8 +259,8 @@ def test_row_separation_supports_multiple_checks_and_scratch_collision(spark):
 @needs_spark
 def test_repeated_separation_preserves_context_and_identifiers(spark):
     df = spark.createDataFrame(
-        [(1, 7, "old", {"entity_id": "x"})],
-        "id int, severity int, violation_name string, context struct<entity_id:string>",
+        [(1, 7, "old", {"entity_id": "x"}, bytearray(b"\x01"))],
+        "id int, severity int, violation_name string, context struct<entity_id:string>, geometry binary",
     )
     _, first = separate_passing_and_failing_rows(
         df,
