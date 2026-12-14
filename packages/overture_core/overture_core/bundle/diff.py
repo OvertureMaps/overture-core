@@ -31,8 +31,15 @@ logger = logging.getLogger(__name__)
 BUNDLE_REPORT_FILENAME = DIFF_REPORT.name
 # Partition keys that identify a bundle lineage; version-like keys
 # (run, schema, version, release) are stripped so diff history accumulates
-# across releases for the same theme/provider/resource.
-IDENTITY_PARTITION_KEYS = ("theme", "provider", "resource")
+# across releases for the same identity. Purpose and model are identities,
+# not versions, so they separate ScratchBundle and ModelBundle histories.
+IDENTITY_PARTITION_KEYS = (
+    "theme",
+    "provider",
+    "resource",
+    "purpose",
+    "model",
+)
 
 VERDICT_SEVERITIES = ("ok", "notable", "critical")
 SEVERITY_EMOJI = {"ok": "✅", "notable": "🟡", "critical": "🔴"}
@@ -68,10 +75,19 @@ def slack_section_blocks(lines: list[str]) -> list[sb.Block]:
     return blocks
 
 
-def _lineage_path(root_uri: str, partitions: dict[str, str]) -> str:
+def _lineage_path(
+    root_uri: str,
+    partitions: dict[str, str],
+    *,
+    include_source_bucket: bool = False,
+) -> str:
     """Lineage key for the report store: bundle root + identity partitions."""
-    _, root_key = parse_s3_uri(root_uri)
-    segments = [root_key.strip("/")]
+    source_bucket, root_key = parse_s3_uri(root_uri)
+    if include_source_bucket:
+        segments = [root_key.strip("/")] if root_key.strip("/") else []
+        segments.append(f"bucket={source_bucket}")
+    else:
+        segments = [root_key.strip("/")]
     segments += [
         f"{k}={v}" for k, v in partitions.items() if k in IDENTITY_PARTITION_KEYS
     ]
@@ -101,6 +117,8 @@ class BundleDiff:
         reports_root_uri: str,
         fallback_output_key: str,
         source_dag_id: str,
+        *,
+        include_source_bucket: bool = False,
     ) -> Self:
         """Resolve the baseline bundle and the report output location.
 
@@ -108,6 +126,10 @@ class BundleDiff:
         resolve the most recent successful previous version from the new
         bundle's partition scheme. reports_root_uri is the report store root
         (an s3:// URI supplied by the caller); lineage prefixes nest under it.
+        Set include_source_bucket=True when one reports root is shared across
+        environments or source buckets. The default preserves the existing
+        report lineage layout for callers that already isolate reports by
+        environment.
         """
         new_base_uri = new_bundle_uri.rstrip("/")
         if not new_base_uri.startswith("s3://"):
@@ -144,7 +166,11 @@ class BundleDiff:
                     baseline_kind = result["baseline_kind"] or "previous"
                     break
 
-        lineage = _lineage_path(bundle.root_uri, partitions)
+        lineage = _lineage_path(
+            bundle.root_uri,
+            partitions,
+            include_source_bucket=include_source_bucket,
+        )
         lineage_uri = f"{reports_root_uri.rstrip('/')}/{lineage}"
 
         # Key the output by the bundle's version-like partitions (run/version/…)
@@ -348,21 +374,30 @@ class BundleDiff:
             slack_section_blocks(["*Summary notes*", *self._slack_notes(verdict)])
         )
 
-        buttons = [sb.button("View Bundle", console_url(self.new_base_uri))]
+        button_candidates = [
+            ("View Bundle", console_url(self.new_base_uri)),
+        ]
         if self.prev_base_uri:
-            buttons.append(
-                sb.button(
+            button_candidates.append(
+                (
                     f"View Baseline ({self.baseline_kind})",
                     console_url(self.prev_base_uri),
                 )
             )
-        buttons.append(
-            sb.button(
+        button_candidates.append(
+            (
                 "View Report",
                 console_url(self.output_uri + "/report.md", is_object=True),
             )
         )
-        blocks.append(sb.actions(*buttons))
+        buttons: list[sb.Block] = []
+        for text, url in button_candidates:
+            try:
+                buttons.append(sb.button(text, url))
+            except ValueError as exc:
+                logger.warning("skipping overlong Slack button %r: %s", text, exc)
+        if buttons:
+            blocks.append(sb.actions(*buttons))
 
         footer: list[str] = []
         run_meta = verdict.get("run_meta") or {}

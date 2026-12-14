@@ -8,9 +8,9 @@ import re
 import threading
 from collections.abc import Iterator, Mapping
 from typing import Any
-from urllib.parse import urlparse
 
 from overture_core.bundle.store import BundleStore, _store_or_default
+from overture_core.cloud.aws.object import parse_s3_uri
 from overture_core.cloud.cloud import Partition
 
 log = logging.getLogger(__name__)
@@ -84,10 +84,10 @@ def _split_run_uri(s3_uri: str) -> tuple[str, str, str | None]:
     ``run=`` segment.
     """
     run_match = re.search(r"/run=([^/]+)", s3_uri)
-    parsed = urlparse(re.sub(r"/run=[^/]*(?:/.*)?$", "", s3_uri))
-    parent = parsed.path.strip("/")
+    bucket, parent_uri = parse_s3_uri(re.sub(r"/run=[^/]*(?:/.*)?$", "", s3_uri))
+    parent = parent_uri.strip("/")
     return (
-        parsed.netloc,
+        bucket,
         _dir_prefix(parent),
         str(run_match.group(1)) if run_match else None,
     )

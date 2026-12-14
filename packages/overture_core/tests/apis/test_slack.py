@@ -1,5 +1,7 @@
 """Block Kit builders."""
 
+import pytest
+
 from overture_core.apis import slack as sb
 
 
@@ -31,10 +33,18 @@ class TestClipping:
         assert text.startswith("```") and text.endswith("```")
         assert len(text) <= sb.SECTION_MAX_CHARS
 
-    def test_button_text_and_url_clipped(self) -> None:
-        block = sb.button("b" * 100, "https://x/" + "u" * 5000)
+    def test_button_text_clipped_but_url_preserved(self) -> None:
+        block = sb.button("b" * 100, "https://x/" + "u" * 100)
         assert len(block["text"]["text"]) == sb.BUTTON_TEXT_MAX_CHARS
-        assert len(block["url"]) == sb.URL_MAX_CHARS
+        assert block["url"] == "https://x/" + "u" * 100
+
+    def test_overlong_button_url_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match="Slack button URL exceeds"):
+            sb.button("Open", "https://x/" + "u" * sb.URL_MAX_CHARS)
+
+    def test_button_url_at_limit_is_preserved(self) -> None:
+        url = "u" * sb.URL_MAX_CHARS
+        assert sb.button("Open", url)["url"] == url
 
     def test_context_clips_each_element_and_element_count(self) -> None:
         block = sb.context(*["c" * 3000] * 15)

@@ -15,9 +15,8 @@ from __future__ import annotations
 import json
 from abc import ABC, abstractmethod
 from typing import Any, Callable, Iterator, TypeVar
-from urllib.parse import urlparse
 
-from overture_core.cloud.aws.object import get_object_bytes, put_object
+from overture_core.cloud.aws.object import get_object_bytes, parse_s3_uri, put_object
 
 C = TypeVar("C")
 
@@ -96,10 +95,10 @@ class MetadataArtifact(ABC):
 
     @staticmethod
     def _bucket_key(bundle_uri: str, filename: str) -> tuple[str, str]:
-        parsed = urlparse(bundle_uri.rstrip("/"))
-        prefix = parsed.path.strip("/")
+        bucket, prefix = parse_s3_uri(bundle_uri.rstrip("/"))
+        prefix = prefix.strip("/")
         key = f"{prefix}/{filename}" if prefix else filename
-        return parsed.netloc, key
+        return bucket, key
 
     @classmethod
     def _write_json(cls, bundle_uri: str, filename: str, data: Any) -> None:
