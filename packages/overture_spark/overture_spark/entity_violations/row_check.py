@@ -36,6 +36,25 @@ def _require_violation_name(name: str) -> None:
         )
 
 
+def _matching_column_name(df: "DataFrame", name: str) -> str | None:
+    """Resolve a column name using the Spark session's case setting."""
+    try:
+        setting = df.sparkSession.conf.get("spark.sql.caseSensitive", "false")
+        case_sensitive = str(setting).lower() == "true"
+    except (AttributeError, KeyError, TypeError):
+        case_sensitive = False
+    if case_sensitive:
+        return name if name in df.columns else None
+    wanted = name.lower()
+    return next((column for column in df.columns if column.lower() == wanted), None)
+
+
+def _set_column(df: "DataFrame", name: str, value: "Column") -> "DataFrame":
+    """Set a column by its resolved Spark name."""
+    actual = _matching_column_name(df, name)
+    return df.withColumn(actual or name, value)
+
+
 def report_and_drop_failing_rows(
     df: "DataFrame",
     checks: Sequence[RowCheck],
@@ -101,19 +120,20 @@ def separate_passing_and_failing_rows(
         raise ValueError("at least one RowCheck is required")
     previous_hit = _find_hit_column(df)
     if previous_hit is not None:
-        df = (
-            df.withColumn(
-                "violation_name",
-                F.col(f"{previous_hit}.original_violation_name"),
-            )
-            .withColumn(
-                "severity",
-                F.col(f"{previous_hit}.original_severity"),
-            )
-            .withColumn(
-                "context",
-                F.col(f"{previous_hit}.original_context"),
-            )
+        df = _set_column(
+            df,
+            "violation_name",
+            F.col(f"{previous_hit}.original_violation_name"),
+        )
+        df = _set_column(
+            df,
+            "severity",
+            F.col(f"{previous_hit}.original_severity"),
+        )
+        df = _set_column(
+            df,
+            "context",
+            F.col(f"{previous_hit}.original_context"),
         )
     drop_columns: list[str] = []
     if previous_hit is not None:
@@ -124,13 +144,21 @@ def separate_passing_and_failing_rows(
         _require_valid_check(df, check)
     hit, *flags = _unused_column_names(df, _HIT, len(checks) + 1)
     flagged = df.select("*", *[_fails(c).alias(f) for c, f in zip(checks, flags)])
+    flagged = flagged.localCheckpoint(eager=True)
+    violation_name_column = _matching_column_name(df, "violation_name")
+    severity_column = _matching_column_name(df, "severity")
+    context_column = _matching_column_name(df, "context")
     original_violation_name = (
-        F.col("violation_name")
-        if "violation_name" in df.columns
+        F.col(violation_name_column)
+        if violation_name_column is not None
         else F.lit(None).cast("string")
     )
-    original_severity = F.col("severity") if "severity" in df.columns else F.lit(None)
-    original_context = F.col("context") if "context" in df.columns else F.lit(None)
+    original_severity = (
+        F.col(severity_column) if severity_column is not None else F.lit(None)
+    )
+    original_context = (
+        F.col(context_column) if context_column is not None else F.lit(None)
+    )
     hits = F.array(
         *[
             _hit(
@@ -144,16 +172,27 @@ def separate_passing_and_failing_rows(
             for i, (c, f) in enumerate(zip(checks, flags))
         ]
     )
-    failing = (
-        flagged.withColumn(hit, F.explode(hits))
-        .where(F.col(f"{hit}.fails"))
-        .withColumn("violation_name", F.col(f"{hit}.violation_name"))
-        .withColumn("severity", F.col(f"{hit}.severity"))
-        .withColumn("context", F.col(f"{hit}.context"))
-        .drop(*flags)
+    failing = flagged.withColumn(hit, F.explode(hits)).where(F.col(f"{hit}.fails"))
+    failing = _set_column(
+        failing,
+        "violation_name",
+        F.col(f"{hit}.violation_name"),
     )
-    any_fails = " OR ".join(f"COALESCE({c.fails_when}, false)" for c in checks)
-    return df.where(f"NOT ({any_fails})"), failing
+    failing = _set_column(
+        failing,
+        "severity",
+        F.col(f"{hit}.severity"),
+    )
+    failing = _set_column(
+        failing,
+        "context",
+        F.col(f"{hit}.context"),
+    ).drop(*flags)
+    any_fails = F.lit(False)
+    for flag in flags:
+        any_fails = any_fails | F.col(flag)
+    passing = flagged.where(~any_fails).drop(*flags)
+    return passing, failing
 
 
 def _require_valid_check(df: "DataFrame", check: RowCheck) -> None:
@@ -408,24 +447,26 @@ def _shape_as_violation_rows(
     hit_column = _find_hit_column(failing)
     identifier_input = failing
     if hit_column is not None:
-        identifier_input = (
-            failing.withColumn(
-                "violation_name",
-                F.col(f"{hit_column}.original_violation_name"),
-            )
-            .withColumn(
-                "severity",
-                F.col(f"{hit_column}.original_severity"),
-            )
-            .withColumn(
-                "context",
-                F.col(f"{hit_column}.original_context"),
-            )
+        identifier_input = _set_column(
+            failing,
+            "violation_name",
+            F.col(f"{hit_column}.original_violation_name"),
+        )
+        identifier_input = _set_column(
+            identifier_input,
+            "severity",
+            F.col(f"{hit_column}.original_severity"),
+        )
+        identifier_input = _set_column(
+            identifier_input,
+            "context",
+            F.col(f"{hit_column}.original_context"),
         )
 
     counterpart_type = get_spark_schema("entity_violations")["counterpart"].dataType
-    if "counterpart" in failing.columns:
-        input_counterpart = F.col("counterpart")
+    counterpart_column = _matching_column_name(failing, "counterpart")
+    if counterpart_column is not None:
+        input_counterpart = F.col(counterpart_column)
         counterpart = (
             F.when(
                 F.isnull(input_counterpart),
@@ -433,9 +474,13 @@ def _shape_as_violation_rows(
             )
             .otherwise(
                 F.struct(
-                    F.col("counterpart.dataset").cast("string").alias("dataset"),
-                    F.col("counterpart.id").cast("string").alias("id"),
-                    F.col("counterpart.version").cast("string").alias("version"),
+                    F.col(f"{counterpart_column}.dataset")
+                    .cast("string")
+                    .alias("dataset"),
+                    F.col(f"{counterpart_column}.id").cast("string").alias("id"),
+                    F.col(f"{counterpart_column}.version")
+                    .cast("string")
+                    .alias("version"),
                 ).cast(counterpart_type)
             )
             .cast(counterpart_type)

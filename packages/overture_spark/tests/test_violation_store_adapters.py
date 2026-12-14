@@ -153,6 +153,17 @@ def test_maintain_iceberg_table_uses_generic_catalog_database_table():
     assert "rewrite_manifests(table => 'database.table')" in maintenance_calls[2]
 
 
+def test_maintain_iceberg_table_requires_explicit_catalog():
+    spark = make_spark()
+    for table_name in ("database.table", "table"):
+        with pytest.raises(
+            ValueError,
+            match="catalog.database.table",
+        ):
+            maintain_iceberg_table(spark, table_name)
+    assert spark.sql.call_count == 0
+
+
 @pytest.mark.spark
 @needs_spark
 def test_ddl_required_columns_match_registry_schema():
@@ -362,6 +373,80 @@ def test_context_expression_is_guarded_by_failure(spark):
     assert len(rows) == 1
     assert rows[0].id == 1
     assert rows[0].context == '{"value":"a"}'
+
+
+@pytest.mark.spark
+@needs_spark
+def test_nondeterministic_predicates_use_one_materialized_flag_set(spark):
+    df = spark.createDataFrame([(id,) for id in range(100)], "id int")
+    passing, failing = separate_passing_and_failing_rows(
+        df,
+        [RowCheck("random", "rand() < 0.5")],
+    )
+    passing_ids = {row.id for row in passing.collect()}
+    failing_ids = {row.id for row in failing.collect()}
+    assert passing_ids.isdisjoint(failing_ids)
+    assert passing_ids | failing_ids == set(range(100))
+    assert failing_ids
+
+
+@pytest.mark.spark
+@needs_spark
+@pytest.mark.parametrize(
+    ("case_sensitive", "counterpart_present"),
+    ((False, True), (True, False)),
+)
+def test_metadata_columns_honor_spark_case_setting(
+    spark,
+    case_sensitive,
+    counterpart_present,
+):
+    import pyspark.sql.types as T
+    import overture_spark.entity_violations.row_check as row_check_module
+
+    counterpart_type = T.StructType(
+        [
+            T.StructField("dataset", T.StringType(), True),
+            T.StructField("id", T.StringType(), True),
+            T.StructField("version", T.StringType(), True),
+        ]
+    )
+    df = spark.createDataFrame(
+        [(1, 7, "old", "ctx", ("p", "d", "v"), bytearray(b"\x01"))],
+        T.StructType(
+            [
+                T.StructField("id", T.IntegerType(), False),
+                T.StructField("Severity", T.IntegerType(), True),
+                T.StructField("Violation_Name", T.StringType(), True),
+                T.StructField("Context", T.StringType(), True),
+                T.StructField("Counterpart", counterpart_type, True),
+                T.StructField("geometry", T.BinaryType(), True),
+            ]
+        ),
+    )
+    old_setting = spark.conf.get("spark.sql.caseSensitive", "false")
+    spark.conf.set("spark.sql.caseSensitive", str(case_sensitive).lower())
+    try:
+        _, failing = separate_passing_and_failing_rows(
+            df,
+            [RowCheck("c", "id = 1", severity=1)],
+        )
+        shaped = row_check_module._shape_as_violation_rows(
+            failing,
+            ViolatingEntityIdentifier(
+                dataset="'d'",
+                id="CAST(Severity AS STRING)",
+                version="0",
+            ),
+        )
+        row = shaped.first()
+    finally:
+        spark.conf.set("spark.sql.caseSensitive", old_setting)
+
+    assert row is not None
+    assert row.id == "7"
+    assert row.severity == 1
+    assert (row.counterpart is not None) is counterpart_present
 
 
 @pytest.mark.spark

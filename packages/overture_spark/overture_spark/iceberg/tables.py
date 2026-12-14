@@ -138,15 +138,14 @@ def maintain_iceberg_table(
 
     Raises:
         RuntimeError: If namespace resolution or a maintenance procedure fails.
+        ValueError: If table_name is not catalog.database.table.
     """
-    _verify_namespace_exists(spark, table_name)
     parts = table_name.split(".")
-    if len(parts) >= 3:
-        catalog = parts[0]
-        database_table = ".".join(parts[1:])
-    else:
-        catalog = "iceberg_catalog"
-        database_table = table_name
+    if len(parts) != 3:
+        raise ValueError("table_name must be fully qualified as catalog.database.table")
+    catalog, database = parts[0], parts[1]
+    database_table = f"{database}.{parts[2]}"
+    _verify_namespace_exists(spark, table_name)
 
     spark.sql(
         f"CALL {catalog}.system.expire_snapshots(table => '{database_table}')"
