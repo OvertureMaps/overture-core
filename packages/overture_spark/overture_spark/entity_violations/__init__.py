@@ -4,14 +4,6 @@ from overture_spark.entity_violations.merge import (
     merge_violations,
     one_row_per_key_sql,
 )
-from overture_spark.entity_violations.schema import (
-    get_spark_schema,
-)
-from overture_spark.entity_violations.tables import (
-    create_iceberg_table,
-    create_entity_fast_forward_table,
-    create_entity_violations_table,
-)
 from overture_spark.entity_violations.row_check import (
     FIRST_SOURCE_RECORD_ID_CONTEXT,
     RowCheck,
@@ -26,10 +18,6 @@ from overture_spark.entity_violations.row_check import (
 
 __all__ = [
     "FIRST_SOURCE_RECORD_ID_CONTEXT",
-    "create_entity_fast_forward_table",
-    "create_entity_violations_table",
-    "create_iceberg_table",
-    "get_spark_schema",
     "RowCheck",
     "ViolatingEntityIdentifier",
     "merge_violations",

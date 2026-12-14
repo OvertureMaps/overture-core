@@ -324,10 +324,6 @@ class HadoopAwsInstaller:
 
 from overture_spark.entity_violations import (  # noqa: E402
     FIRST_SOURCE_RECORD_ID_CONTEXT as FIRST_SOURCE_RECORD_ID_CONTEXT,
-    create_entity_fast_forward_table as create_entity_fast_forward_table,
-    create_entity_violations_table as create_entity_violations_table,
-    create_iceberg_table as create_iceberg_table,
-    get_spark_schema as get_spark_schema,
     identify_by_first_source as identify_by_first_source,
     invalid_geometry_check as invalid_geometry_check,
     merge_violations as merge_violations,
@@ -338,4 +334,8 @@ from overture_spark.entity_violations import (  # noqa: E402
     report_failing_rows as report_failing_rows,
     separate_passing_and_failing_rows as separate_passing_and_failing_rows,
     write_violation_partitions as write_violation_partitions,
+)
+from overture_spark.iceberg import (  # noqa: E402
+    create_iceberg_table as create_iceberg_table,
+    get_spark_schema as get_spark_schema,
 )

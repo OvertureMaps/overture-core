@@ -1,4 +1,4 @@
-"""Spark Iceberg DDL for Violation Store tables."""
+"""Generic Spark Iceberg DDL for registered table specs."""
 
 from typing import TYPE_CHECKING
 
@@ -9,7 +9,7 @@ if TYPE_CHECKING:
 
 
 def _verify_namespace_exists(spark: "SparkSession", table_name: str) -> None:
-    """Verify that the catalog namespace exists before DDL or MERGE."""
+    """Verify that the catalog namespace exists before DDL."""
     parts = table_name.split(".")
     if len(parts) < 3:
         return
@@ -100,39 +100,3 @@ def create_iceberg_table(
     )
     result.collect()
     return result
-
-
-def create_entity_violations_table(
-    spark: "SparkSession", table_name: str
-) -> "DataFrame":
-    """Create the entity violations Iceberg table if it does not exist.
-
-    Args:
-        spark: Active Spark session.
-        table_name: Fully qualified Iceberg table name.
-
-    Returns:
-        Spark result for the CREATE TABLE statement.
-
-    Raises:
-        RuntimeError: If the namespace cannot be resolved.
-    """
-    return create_iceberg_table(spark, table_name, "entity_violations")
-
-
-def create_entity_fast_forward_table(
-    spark: "SparkSession", table_name: str
-) -> "DataFrame":
-    """Create the entity fast-forward Iceberg table if it does not exist.
-
-    Args:
-        spark: Active Spark session.
-        table_name: Fully qualified Iceberg table name.
-
-    Returns:
-        Spark result for the CREATE TABLE statement.
-
-    Raises:
-        RuntimeError: If the namespace cannot be resolved.
-    """
-    return create_iceberg_table(spark, table_name, "entity_fast_forward")

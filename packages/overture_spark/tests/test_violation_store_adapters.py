@@ -8,10 +8,9 @@ from overture_spark.entity_violations.merge import (
     merge_violations,
     one_row_per_key_sql,
 )
-from overture_spark.entity_violations.tables import (
+from overture_spark.iceberg.tables import (
     _verify_namespace_exists,
-    create_entity_fast_forward_table,
-    create_entity_violations_table,
+    create_iceberg_table,
 )
 from overture_spark.entity_violations.row_check import invalid_geometry_check
 
@@ -54,7 +53,11 @@ def test_verify_namespace_exists_raises_clear_error():
 
 def test_create_entity_violations_table_preserves_ddl():
     spark = make_spark()
-    create_entity_violations_table(spark, "catalog.violations.entity_violations")
+    create_iceberg_table(
+        spark,
+        "catalog.violations.entity_violations",
+        "entity_violations",
+    )
     create_calls = [
         c.args[0]
         for c in spark.sql.call_args_list
@@ -70,7 +73,11 @@ def test_create_entity_violations_table_preserves_ddl():
 
 def test_create_fast_forward_table_preserves_ddl():
     spark = make_spark()
-    create_entity_fast_forward_table(spark, "catalog.violations.entity_fast_forward")
+    create_iceberg_table(
+        spark,
+        "catalog.violations.entity_fast_forward",
+        "entity_fast_forward",
+    )
     create_calls = [
         c.args[0]
         for c in spark.sql.call_args_list
@@ -130,7 +137,7 @@ def test_invalid_geometry_check_is_spark_bound():
 
 @needs_spark
 def test_spark_feature_schema_matches_contract():
-    from overture_spark.entity_violations.schema import (
+    from overture_spark.iceberg.schema import (
         get_spark_schema,
     )
 

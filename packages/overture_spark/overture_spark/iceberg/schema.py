@@ -1,4 +1,4 @@
-"""Spark schemas for Violation Store rows."""
+"""Generic Spark schema conversion for registered Iceberg tables."""
 
 from typing import TYPE_CHECKING
 

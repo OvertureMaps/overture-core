@@ -14,7 +14,7 @@ from overture_core.entity_violations.row_check import (
 from overture_core.entity_violations.row_check import (
     FIRST_SOURCE_RECORD_ID_CONTEXT as _FIRST_SOURCE_RECORD_ID_CONTEXT,
 )
-from overture_spark.entity_violations.schema import get_spark_schema
+from overture_spark.iceberg.schema import get_spark_schema
 from overture_spark.hadoop_fs import delete_prefix
 
 if TYPE_CHECKING:
