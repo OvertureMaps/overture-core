@@ -340,15 +340,22 @@ def _shape_as_violation_rows(
 ) -> "DataFrame":
     """Shape failing rows into the entity violations schema."""
     import pyspark.sql.functions as F
+    from pyspark.sql.types import StructType
 
-    hit_column = next(
-        (
-            name
-            for name in failing.columns
-            if "row_check_hit" in name and name.endswith("_0")
-        ),
-        None,
-    )
+    hit_column = None
+    required_hit_fields = {
+        "fails",
+        "index",
+        "violation_name",
+        "severity",
+        "original_violation_name",
+        "original_severity",
+    }
+    for field in failing.schema.fields:
+        if isinstance(field.dataType, StructType):
+            if required_hit_fields <= {nested.name for nested in field.dataType.fields}:
+                hit_column = field.name
+                break
     identifier_input = failing
     if hit_column is not None:
         identifier_input = failing.withColumn(

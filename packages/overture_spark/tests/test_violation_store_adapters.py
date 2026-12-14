@@ -257,6 +257,30 @@ def test_row_separation_supports_multiple_checks_and_scratch_collision(spark):
 
 @pytest.mark.spark
 @needs_spark
+def test_scratch_hit_collision_survives_partition_writing(spark, tmp_path):
+    df = spark.createDataFrame(
+        [(1, "input"), (2, "other")],
+        "id int, __row_check_hit_0 string",
+    )
+    check = RowCheck("c", "id = 1")
+    entity = ViolatingEntityIdentifier(
+        dataset="'d'",
+        id="CAST(id AS STRING)",
+        version="0",
+    )
+    _, failing = separate_passing_and_failing_rows(df, [check])
+    write_violation_partitions(
+        failing,
+        (check,),
+        str(tmp_path),
+        entity,
+    )
+    rows = spark.read.parquet(f"{tmp_path}/violation_name=c/").collect()
+    assert [(row.id, row.violation_name) for row in rows] == [("1", "c")]
+
+
+@pytest.mark.spark
+@needs_spark
 def test_row_separation_requires_checks_and_rejects_invalid_checks(spark):
     df = spark.createDataFrame([(1,)], "id int")
     with pytest.raises(ValueError, match="at least one RowCheck"):
