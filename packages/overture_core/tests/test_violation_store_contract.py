@@ -74,6 +74,12 @@ def test_row_check_fails_unless():
     assert check.severity == -1
 
 
+@pytest.mark.parametrize("passes_when", ["", "  ", "true; DROP TABLE t"])
+def test_fails_unless_rejects_empty_or_untrusted_expression(passes_when):
+    with pytest.raises(ValueError, match="passes_when"):
+        RowCheck.fails_unless("must_pass", passes_when)
+
+
 @pytest.mark.parametrize(
     ("name", "expression"),
     [

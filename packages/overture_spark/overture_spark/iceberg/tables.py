@@ -53,10 +53,13 @@ def _ddl_type(field: FieldSpec) -> str:
     )
 
 
+def _ddl_field(field: FieldSpec) -> str:
+    required = " NOT NULL" if not field["nullable"] else ""
+    return f"{field['name']} {_ddl_type(field)}{required}"
+
+
 def _ddl_table(spec: TableSpec) -> tuple[str, str, str]:
-    columns = ",\n            ".join(
-        f"{field['name']} {_ddl_type(field)}" for field in spec.fields
-    )
+    columns = ",\n            ".join(_ddl_field(field) for field in spec.fields)
     partition_by = ", ".join(spec.partition_by)
     properties = ",\n            ".join(
         f"'{name}'='{value}'" for name, value in spec.properties

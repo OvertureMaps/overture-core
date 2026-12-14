@@ -65,6 +65,14 @@ class RowCheck:
         Returns:
             A row check with a complementing fail expression.
         """
+        if (
+            not isinstance(passes_when, str)
+            or not passes_when.strip()
+            or ";" in passes_when
+        ):
+            raise ValueError(
+                "passes_when must be a non-empty SQL expression without ';'"
+            )
         return cls(
             name,
             f"NOT COALESCE({passes_when}, false)",

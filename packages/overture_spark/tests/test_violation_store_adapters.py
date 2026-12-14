@@ -13,6 +13,16 @@ from overture_spark.iceberg.tables import (
     create_iceberg_table,
 )
 from overture_spark.entity_violations.row_check import invalid_geometry_check
+from overture_spark.entity_violations.row_check import (
+    RowCheck,
+    ViolatingEntityIdentifier,
+    FIRST_SOURCE_RECORD_ID_CONTEXT,
+    identify_by_first_source,
+    report_and_drop_failing_rows,
+    report_failing_rows,
+    separate_passing_and_failing_rows,
+    write_violation_partitions,
+)
 
 try:
     import pyspark  # noqa: F401
@@ -22,6 +32,22 @@ except ImportError:
 needs_spark = pytest.mark.skipif(
     pyspark is None, reason="pyspark not installed; requires the sql-spark extra"
 )
+
+
+@pytest.fixture(scope="module")
+def spark():
+    if pyspark is None:
+        pytest.skip("pyspark not installed; requires the sql-spark extra")
+    from overture_spark import getSparkSedonaSession
+
+    session = getSparkSedonaSession(
+        extra_spark_conf={
+            "spark.driver.bindAddress": "127.0.0.1",
+            "spark.driver.host": "127.0.0.1",
+        }
+    )
+    yield session
+    session.stop()
 
 
 def make_spark(namespace_exists=True):
@@ -67,6 +93,11 @@ def test_create_entity_violations_table_preserves_ddl():
     ddl = create_calls[0]
     assert "catalog.violations.entity_violations" in ddl
     assert "PARTITIONED BY (violation_name, bucket(20, dataset))" in ddl
+    assert "dataset STRING NOT NULL" in ddl
+    assert "violation_name STRING NOT NULL" in ddl
+    assert "id STRING NOT NULL" in ddl
+    assert "severity INT NOT NULL" in ddl
+    assert "geometry BINARY NOT NULL" in ddl
     assert "'vacuum_max_snapshot_age_seconds'='2592000'" in ddl
     assert "'write_compression'='zstd'" in ddl
 
@@ -133,6 +164,299 @@ def test_invalid_geometry_check_is_spark_bound():
     )
     assert "ST_ReducePrecision" in check.fails_when
     assert "'row', CAST(id AS STRING)" in check.context
+
+
+@needs_spark
+def test_report_helpers_write_failures_and_keep_expected_rows(spark, tmp_path):
+    df = spark.createDataFrame(
+        [(1, bytearray(b"\x01")), (2, bytearray(b"\x02"))],
+        "id int, geometry binary",
+    )
+    check = RowCheck("c", "id = 1")
+    entity = ViolatingEntityIdentifier(
+        dataset="'d'",
+        id="CAST(id AS STRING)",
+        version="0",
+    )
+
+    passing = report_and_drop_failing_rows(
+        df,
+        [check],
+        str(tmp_path),
+        entity,
+    )
+    assert [row.id for row in passing.collect()] == [2]
+
+    returned = report_failing_rows(
+        df,
+        [check],
+        str(tmp_path),
+        entity,
+    )
+    assert returned.count() == 2
+
+
+@needs_spark
+def test_row_separation_supports_multiple_checks_and_scratch_collision(spark):
+    df = spark.createDataFrame(
+        [(1, "keep"), (2, "keep")],
+        "id int, __row_check_hit string",
+    )
+    checks = [
+        RowCheck("c0", "id = 1"),
+        RowCheck("c1", "id = 2"),
+    ]
+    passing, failing = separate_passing_and_failing_rows(df, checks)
+    assert passing.collect() == []
+    assert sorted(
+        (row.id, row.violation_name, row.__row_check_hit) for row in failing.collect()
+    ) == [(1, "c0", "keep"), (2, "c1", "keep")]
+
+
+@needs_spark
+def test_row_separation_requires_checks_and_rejects_invalid_checks(spark):
+    df = spark.createDataFrame([(1,)], "id int")
+    with pytest.raises(ValueError, match="at least one RowCheck"):
+        separate_passing_and_failing_rows(df, [])
+    with pytest.raises(ValueError, match="RowCheck 'agg'"):
+        separate_passing_and_failing_rows(
+            df,
+            [RowCheck("agg", "sum(id) > 0")],
+        )
+    with pytest.raises(ValueError, match="RowCheck 'broken'"):
+        separate_passing_and_failing_rows(
+            df,
+            [RowCheck("broken", "no_such_column = 1")],
+        )
+
+
+@needs_spark
+def test_violation_name_helpers_reject_bad_values(spark):
+    from overture_spark.entity_violations.row_check import (
+        _require_violation_name,
+        _unused_column_names,
+    )
+
+    with pytest.raises(ValueError, match="violation name"):
+        _require_violation_name("Bad")
+    df = spark.createDataFrame([(1,)], "id int, __row_check_hit_0 string")
+    names = _unused_column_names(df, "__row_check_hit", 3)
+    assert "__row_check_hit_0" not in names
+
+
+@needs_spark
+def test_unlisted_violation_names_are_discovered_and_validated(spark):
+    from overture_spark.entity_violations.row_check import _unlisted_names
+
+    violations = spark.createDataFrame(
+        [("c",), ("d",)],
+        "violation_name string",
+    )
+    assert _unlisted_names(violations, ["c"]) == ["d"]
+
+    nulls = spark.createDataFrame(
+        [(None,)],
+        "violation_name string",
+    )
+    with pytest.raises(ValueError, match="NULL violation_name"):
+        _unlisted_names(nulls, [])
+
+    unsafe = spark.createDataFrame(
+        [("Bad/name",)],
+        "violation_name string",
+    )
+    with pytest.raises(ValueError, match="violation name"):
+        _unlisted_names(unsafe, [])
+    non_string = spark.createDataFrame(
+        [(1,)],
+        "violation_name int",
+    )
+    with pytest.raises(TypeError, match="violation_name must be str"):
+        _unlisted_names(non_string, [])
+
+
+@needs_spark
+def test_identify_by_first_source_uses_context(spark):
+    df = spark.createDataFrame(
+        [("a", bytearray(b"\x01"), "d", "t", "r")],
+        "id string, geometry binary, source_dataset string, source_version string, record_id string",
+    )
+    df = df.withColumn(
+        "sources",
+        __import__("pyspark.sql.functions", fromlist=["expr"]).expr(
+            "array(named_struct('dataset', source_dataset, "
+            "'update_time', source_version, 'record_id', record_id))"
+        ),
+    )
+    _, failing = separate_passing_and_failing_rows(
+        df,
+        [
+            RowCheck(
+                "c",
+                "true",
+                context=FIRST_SOURCE_RECORD_ID_CONTEXT,
+            )
+        ],
+    )
+    row = failing.first()
+    assert row is not None
+    assert row.context == '{"record_id":"r"}'
+    entity = identify_by_first_source()
+    assert entity.dataset == "sources[0].dataset"
+
+
+@needs_spark
+def test_row_separation_handles_null_predicates(spark):
+    df = spark.createDataFrame(
+        [(1, True), (2, False), (3, None)],
+        "id int, ok boolean",
+    )
+    passing, failing = separate_passing_and_failing_rows(
+        df, [RowCheck.fails_unless("not_ok", "ok")]
+    )
+    assert [row.id for row in passing.collect()] == [1]
+    assert sorted(row.id for row in failing.collect()) == [2, 3]
+
+
+@needs_spark
+def test_context_is_evaluated_against_original_input_columns(spark):
+    df = spark.createDataFrame(
+        [(7, "original")],
+        "severity int, violation_name string",
+    )
+    _, failing = separate_passing_and_failing_rows(
+        df,
+        [
+            RowCheck(
+                "c",
+                "severity > 0",
+                severity=1,
+                context=(
+                    "map('severity', CAST(severity AS STRING), 'name', violation_name)"
+                ),
+            )
+        ],
+    )
+    row = failing.first()
+    assert row is not None
+    assert row.context == '{"severity":"7","name":"original"}'
+    assert row.violation_name == "c"
+    assert row.severity == 1
+
+
+@needs_spark
+def test_write_violation_partitions_writes_store_schema(spark, tmp_path):
+    df = spark.createDataFrame(
+        [(1, bytearray(b"\x01"))],
+        "id int, geometry binary",
+    )
+    check = RowCheck("c", "id = 1")
+    entity = ViolatingEntityIdentifier(
+        dataset="'d'",
+        id="CAST(id AS STRING)",
+        version="0",
+    )
+    _, failing = separate_passing_and_failing_rows(df, [check])
+    write_violation_partitions(failing, [check], str(tmp_path), entity)
+
+    rows = spark.read.parquet(f"{tmp_path}/violation_name=c/").collect()
+    assert [(row.id, row.violation_name) for row in rows] == [("1", "c")]
+
+
+@needs_spark
+def test_write_violation_partitions_clears_empty_stale_partition(
+    spark,
+    tmp_path,
+):
+    stale = spark.createDataFrame([("stale",)], "id string")
+    stale.write.mode("overwrite").parquet(f"{tmp_path}/violation_name=c/")
+    df = spark.createDataFrame(
+        [(1, bytearray(b"\x01"))],
+        "id int, geometry binary",
+    )
+    check = RowCheck("c", "id = 2")
+    entity = ViolatingEntityIdentifier(
+        dataset="'d'",
+        id="CAST(id AS STRING)",
+        version="0",
+    )
+    _, failing = separate_passing_and_failing_rows(df, [check])
+    write_violation_partitions(failing, [check], str(tmp_path), entity)
+
+    rows = spark.read.parquet(f"{tmp_path}/violation_name=c/").collect()
+    assert rows == []
+
+
+@needs_spark
+def test_write_violation_partitions_cleans_staging_after_failure(
+    spark,
+    tmp_path,
+    monkeypatch,
+):
+    import overture_spark.entity_violations.row_check as row_check_module
+
+    df = spark.createDataFrame(
+        [(1, bytearray(b"\x01"))],
+        "id int, geometry binary",
+    )
+    check = RowCheck("c", "id = 1")
+    entity = ViolatingEntityIdentifier(
+        dataset="'d'",
+        id="CAST(id AS STRING)",
+        version="0",
+    )
+    _, failing = separate_passing_and_failing_rows(df, [check])
+
+    def fail_write(_df, _path):
+        raise RuntimeError("write failed")
+
+    deleted = []
+    monkeypatch.setattr(row_check_module, "_write_parquet", fail_write)
+    monkeypatch.setattr(
+        row_check_module,
+        "delete_prefix",
+        lambda _spark, staging: deleted.append(staging),
+    )
+
+    with pytest.raises(RuntimeError, match="write failed"):
+        write_violation_partitions(failing, [check], str(tmp_path), entity)
+    assert len(deleted) == 1
+    assert "/_staging_" in deleted[0]
+
+
+@needs_spark
+def test_shape_rejects_invalid_identifier(spark):
+    import overture_spark.entity_violations.row_check as row_check_module
+
+    df = spark.createDataFrame(
+        [(1, bytearray(b"\x01"))],
+        "id int, geometry binary",
+    )
+    _, failing = separate_passing_and_failing_rows(
+        df,
+        [RowCheck("c", "id = 1")],
+    )
+    entity = ViolatingEntityIdentifier(
+        dataset="'d'",
+        id="((",
+        version="0",
+    )
+    with pytest.raises(ValueError, match="ViolatingEntityIdentifier"):
+        row_check_module._shape_as_violation_rows(failing, entity)
+
+
+@needs_spark
+def test_delete_staging_failure_is_logged_not_raised(
+    spark,
+    monkeypatch,
+):
+    import overture_spark.entity_violations.row_check as row_check_module
+
+    def fail_delete(_spark, _staging):
+        raise RuntimeError("cleanup failed")
+
+    monkeypatch.setattr(row_check_module, "delete_prefix", fail_delete)
+    row_check_module._delete_staging(spark, "s3://b/_staging_test")
 
 
 @needs_spark

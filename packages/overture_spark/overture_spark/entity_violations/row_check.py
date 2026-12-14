@@ -99,7 +99,7 @@ def separate_passing_and_failing_rows(
         raise ValueError("at least one RowCheck is required")
     for check in checks:
         _require_valid_check(df, check)
-    hit, *flags = _unused_column_names(df, _HIT, len(checks) + 1)
+    hit, *flags, context_column = _unused_column_names(df, _HIT, len(checks) + 2)
     flagged = df.select("*", *[_fails(c).alias(f) for c, f in zip(checks, flags)])
     hits = F.array(
         *[_hit(i, c, F.col(f)) for i, (c, f) in enumerate(zip(checks, flags))]
@@ -107,10 +107,11 @@ def separate_passing_and_failing_rows(
     failing = (
         flagged.withColumn(hit, F.explode(hits))
         .where(F.col(f"{hit}.fails"))
+        .withColumn(context_column, _context(checks, F.col(f"{hit}.index")))
         .withColumn("violation_name", F.col(f"{hit}.violation_name"))
         .withColumn("severity", F.col(f"{hit}.severity"))
-        .withColumn("context", _context(checks, F.col(f"{hit}.index")))
-        .drop(hit, *flags)
+        .withColumn("context", F.col(context_column))
+        .drop(hit, *flags, context_column)
     )
     any_fails = " OR ".join(f"COALESCE({c.fails_when}, false)" for c in checks)
     return df.where(f"NOT ({any_fails})"), failing
@@ -122,11 +123,7 @@ def _require_valid_check(df: "DataFrame", check: RowCheck) -> None:
     from pyspark.sql.utils import AnalysisException, ParseException
 
     try:
-        df.where(_fails(check)).withColumn(
-            "violation_name", F.lit(check.name)
-        ).withColumn("severity", F.lit(check.severity)).withColumn(
-            "context", F.to_json(F.expr(check.context))
-        )
+        df.where(_fails(check)).select(F.to_json(F.expr(check.context)))
     except (AnalysisException, ParseException) as e:
         raise ValueError(f"RowCheck {check.name!r} is invalid here: {e}") from e
 
