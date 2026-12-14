@@ -149,6 +149,10 @@ class TestTableSpec:
         second = table_spec("entity_violations")
         assert second.fields[0]["name"] == "dataset"
 
+        first.fields[-1]["fields"][0]["name"] = "changed_nested"
+        third = table_spec("entity_violations")
+        assert third.fields[-1]["fields"][0]["name"] == "dataset"
+
 
 def test_table_ref_value_object():
     ref = TableRef("s3tables_catalog", "db", "t")

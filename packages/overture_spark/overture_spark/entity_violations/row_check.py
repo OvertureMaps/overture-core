@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 FIRST_SOURCE_RECORD_ID_CONTEXT = _FIRST_SOURCE_RECORD_ID_CONTEXT
 _VIOLATION_NAME = re.compile(r"[a-z][a-z0-9_]*")
 _HIT = "__row_check_hit"
+_HIT_METADATA_FIELD = "__overture_row_check_metadata"
+_HIT_METADATA_VALUE = "overture_row_check_hit"
 
 
 def _require_violation_name(name: str) -> None:
@@ -182,6 +184,7 @@ def _hit(
     import pyspark.sql.functions as F
 
     return F.struct(
+        F.lit(_HIT_METADATA_VALUE).alias(_HIT_METADATA_FIELD),
         fails.alias("fails"),
         F.lit(index).alias("index"),
         F.lit(check.name).alias("violation_name"),
@@ -210,6 +213,7 @@ def _find_hit_column(df: "DataFrame") -> str | None:
     from pyspark.sql.types import StructType
 
     required_fields = {
+        _HIT_METADATA_FIELD,
         "fails",
         "index",
         "violation_name",
@@ -222,6 +226,16 @@ def _find_hit_column(df: "DataFrame") -> str | None:
     for field in df.schema.fields:
         if isinstance(field.dataType, StructType):
             if required_fields <= {nested.name for nested in field.dataType.fields}:
+                metadata_field = next(
+                    (
+                        nested
+                        for nested in field.dataType.fields
+                        if nested.name == _HIT_METADATA_FIELD
+                    ),
+                    None,
+                )
+                if metadata_field is None:
+                    continue
                 name = field.name
                 if isinstance(name, str):
                     return name
