@@ -7,7 +7,6 @@ import json
 import re
 from collections.abc import Collection
 from typing import Self
-from urllib.parse import urlparse
 
 from overture_core.bundle.base import Bundle, _with_store
 from overture_core.bundle.components import (
@@ -276,9 +275,12 @@ class SourceIngestBundle(_MetricsBundle, _ProviderResourceBundle):
             "run": run,
         }
         values.update({key: value for key, value in identifiers.items() if value})
-        parsed = urlparse(base_path)
-        root = parsed.path.strip("/") or cls.ROOT_PATH
-        return cls._from_root(parsed.netloc, root, values, store=store)
+        if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", base_path) is None:
+            root = base_path.strip("/") or cls.ROOT_PATH
+            return cls._from_root("", root, values, store=store)
+        bucket, root_path = parse_s3_uri(base_path)
+        root = root_path.strip("/") or cls.ROOT_PATH
+        return cls._from_root(bucket, root, values, store=store)
 
 
 class ThemeAssembleBundle(_MetricsBundle):

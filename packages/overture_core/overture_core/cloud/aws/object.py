@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import IO, Any
-from urllib.parse import quote, urlparse
+from urllib.parse import quote
 from uuid import uuid4
 
 import boto3
@@ -53,11 +53,17 @@ def parse_s3_uri(s3_uri: str) -> tuple[str, str]:
 
     Raises:
         ValueError: If *s3_uri* isn't an ``s3://`` URI, or has no bucket.
+
+    ``?`` and ``#`` are literal S3 key characters, not URI query or fragment
+    separators. Split the URI by hand instead of using ``urlparse``.
     """
-    parsed = urlparse(s3_uri)
-    if parsed.scheme != "s3" or not parsed.netloc:
+    scheme, separator, rest = s3_uri.partition("://")
+    if separator != "://" or scheme.lower() != "s3":
         raise ValueError(f"Not an S3 URI: {s3_uri!r}")
-    return parsed.netloc, parsed.path.lstrip("/")
+    bucket, _, key = rest.partition("/")
+    if not bucket:
+        raise ValueError(f"Not an S3 URI: {s3_uri!r}")
+    return bucket, key.lstrip("/")
 
 
 def build_s3_uri(bucket: str, key: str) -> str:

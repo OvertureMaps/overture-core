@@ -52,6 +52,12 @@ class TestParseS3Uri:
             "some/prefix/file.txt",
         )
 
+    def test_preserves_literal_query_and_fragment_characters(self):
+        assert parse_s3_uri("s3://my-bucket/a?b/c#d/e?f") == (
+            "my-bucket",
+            "a?b/c#d/e?f",
+        )
+
     def test_bucket_only(self):
         assert parse_s3_uri("s3://my-bucket") == ("my-bucket", "")
 
