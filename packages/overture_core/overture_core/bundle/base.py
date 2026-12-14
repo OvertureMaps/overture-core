@@ -211,6 +211,8 @@ class Bundle:
         store : BundleStore | None
             Optional storage backend for the new bundle.
         """
+        if "://" not in base_path:
+            return cls._from_root("", base_path.strip("/"), partitions, store=store)
         bucket, root_path = parse_s3_uri(base_path)
         return cls._from_root(bucket, root_path.strip("/"), partitions, store=store)
 

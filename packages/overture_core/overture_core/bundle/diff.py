@@ -83,9 +83,11 @@ def _lineage_path(
 ) -> str:
     """Lineage key for the report store: bundle root + identity partitions."""
     source_bucket, root_key = parse_s3_uri(root_uri)
-    segments = [root_key.strip("/")] if root_key.strip("/") else []
     if include_source_bucket:
+        segments = [root_key.strip("/")] if root_key.strip("/") else []
         segments.append(f"bucket={source_bucket}")
+    else:
+        segments = [root_key.strip("/")]
     segments += [
         f"{k}={v}" for k, v in partitions.items() if k in IDENTITY_PARTITION_KEYS
     ]
@@ -372,21 +374,30 @@ class BundleDiff:
             slack_section_blocks(["*Summary notes*", *self._slack_notes(verdict)])
         )
 
-        buttons = [sb.button("View Bundle", console_url(self.new_base_uri))]
+        button_candidates = [
+            ("View Bundle", console_url(self.new_base_uri)),
+        ]
         if self.prev_base_uri:
-            buttons.append(
-                sb.button(
+            button_candidates.append(
+                (
                     f"View Baseline ({self.baseline_kind})",
                     console_url(self.prev_base_uri),
                 )
             )
-        buttons.append(
-            sb.button(
+        button_candidates.append(
+            (
                 "View Report",
                 console_url(self.output_uri + "/report.md", is_object=True),
             )
         )
-        blocks.append(sb.actions(*buttons))
+        buttons: list[sb.Block] = []
+        for text, url in button_candidates:
+            try:
+                buttons.append(sb.button(text, url))
+            except ValueError as exc:
+                logger.warning("skipping overlong Slack button %r: %s", text, exc)
+        if buttons:
+            blocks.append(sb.actions(*buttons))
 
         footer: list[str] = []
         run_meta = verdict.get("run_meta") or {}

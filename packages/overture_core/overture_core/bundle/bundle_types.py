@@ -275,6 +275,9 @@ class SourceIngestBundle(_MetricsBundle, _ProviderResourceBundle):
             "run": run,
         }
         values.update({key: value for key, value in identifiers.items() if value})
+        if "://" not in base_path:
+            root = base_path.strip("/") or cls.ROOT_PATH
+            return cls._from_root("", root, values, store=store)
         bucket, root_path = parse_s3_uri(base_path)
         root = root_path.strip("/") or cls.ROOT_PATH
         return cls._from_root(bucket, root, values, store=store)

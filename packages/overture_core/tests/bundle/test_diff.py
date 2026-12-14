@@ -54,6 +54,19 @@ class TestResolve:
         )
         assert diff.output_uri == f"{diff.lineage_uri}/run=B"
 
+    def test_bucket_root_preserves_empty_root_segment_by_default(self) -> None:
+        diff = _resolve(new_bundle_uri="s3://prod/theme=places/run=B")
+        assert diff.lineage_uri == "s3://scratch/bundle_diffs//theme=places"
+
+    def test_bucket_root_omits_empty_segment_with_bucket_opt_in(self) -> None:
+        diff = _resolve(
+            new_bundle_uri="s3://prod/theme=places/run=B",
+            include_source_bucket=True,
+        )
+        assert diff.lineage_uri == (
+            "s3://scratch/bundle_diffs/bucket=prod/theme=places"
+        )
+
     def test_source_bucket_can_be_added_to_lineage(self) -> None:
         diff = _resolve(include_source_bucket=True)
         assert (
@@ -128,6 +141,53 @@ class TestResolve:
     def test_auto_baseline_none_found(self) -> None:
         with patch.object(Bundle, "find_previous_partition", return_value=NO_BASELINE):
             diff = _resolve(prev=None)
+        assert diff.prev_base_uri is None
+        assert diff.baseline_kind == "none"
+
+    @pytest.mark.parametrize(
+        ("new_uri", "baseline_uri"),
+        [
+            (
+                "s3://prod/scratch/purpose=a/run=B",
+                "s3://prod/scratch/purpose=a/run=A",
+            ),
+            (
+                "s3://prod/model_cache/models/model=a/run=B",
+                "s3://prod/model_cache/models/model=a/run=A",
+            ),
+        ],
+    )
+    def test_identity_auto_baseline_searches_only_run(
+        self, new_uri: str, baseline_uri: str
+    ) -> None:
+        with patch.object(
+            Bundle,
+            "find_previous_partition",
+            return_value={
+                "data_uri": f"{baseline_uri}/data",
+                "baseline_kind": "previous",
+            },
+        ) as find_previous:
+            diff = _resolve(new_bundle_uri=new_uri, prev="auto")
+        find_previous.assert_called_once_with(partition_key="run")
+        assert diff.prev_base_uri == baseline_uri
+        assert diff.baseline_kind == "previous"
+
+    @pytest.mark.parametrize(
+        "new_uri",
+        [
+            "s3://prod/scratch/purpose=a/run=B",
+            "s3://prod/model_cache/models/model=a/run=B",
+        ],
+    )
+    def test_identity_auto_baseline_none_for_first_run(self, new_uri: str) -> None:
+        with patch.object(
+            Bundle,
+            "find_previous_partition",
+            return_value=NO_BASELINE,
+        ) as find_previous:
+            diff = _resolve(new_bundle_uri=new_uri, prev="auto")
+        find_previous.assert_called_once_with(partition_key="run")
         assert diff.prev_base_uri is None
         assert diff.baseline_kind == "none"
 
@@ -461,6 +521,43 @@ class TestSlackBlocks:
         assert all(url.startswith("https://") for url in urls)
         assert "run%3DB" in urls[0] and "run%3DA" in urls[1]
         assert "/s3/object/" in urls[2] and urls[2].endswith("report.md")
+
+    def test_overlong_literal_key_skips_all_unusable_buttons(self) -> None:
+        long_theme = "x" * 3000 + "?literal"
+        diff = _resolve(
+            new_bundle_uri=f"s3://prod/theme_stage/theme={long_theme}/run=B",
+            prev_bundle_uri="s3://prod/theme_stage/theme=short/run=A",
+        )
+        with patch(
+            "overture_core.cloud.aws.core.get_region",
+            return_value="us-west-2",
+        ):
+            blocks = diff.slack_blocks(
+                self.VERDICT,
+                watchers_user_group=None,
+            )
+        actions = _blocks_of(blocks, "actions")
+        assert len(actions) == 1
+        assert [button["text"]["text"] for button in actions[0]["elements"]] == [
+            "View Baseline (manual)"
+        ]
+
+    def test_overlong_key_with_no_baseline_omits_actions_block(self) -> None:
+        long_theme = "x" * 3000 + "?literal"
+        with patch.object(Bundle, "find_previous_partition", return_value=NO_BASELINE):
+            diff = _resolve(
+                new_bundle_uri=f"s3://prod/theme_stage/theme={long_theme}/run=B",
+                prev_bundle_uri="auto",
+            )
+        with patch(
+            "overture_core.cloud.aws.core.get_region",
+            return_value="us-west-2",
+        ):
+            blocks = diff.slack_blocks(
+                self.VERDICT,
+                watchers_user_group=None,
+            )
+        assert not _blocks_of(blocks, "actions")
 
     def test_no_baseline_button_when_prev_missing(self) -> None:
         with patch.object(Bundle, "find_previous_partition", return_value=NO_BASELINE):

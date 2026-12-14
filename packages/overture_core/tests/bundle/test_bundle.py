@@ -195,6 +195,14 @@ class TestPaths:
         )
         assert b.base_uri == "s3://bkt/root/a?b/c#d/run=r?1#2"
 
+    def test_from_path_preserves_template_only_root(self):
+        b = Bundle.from_path(
+            "{{ params.root }}/feeds",
+            partitions={"run": "r1"},
+        )
+        assert b.bucket == ""
+        assert b.base_uri == "{{ params.root }}/feeds/run=r1"
+
     def test_version_and_run_setters(self):
         b = Bundle(bucket="bkt", root_path="r", partitions={"version": "", "run": ""})
         b.version = "1"
@@ -242,6 +250,19 @@ class TestSubclasses:
         )
         assert isinstance(b, SourceIngestBundle)
         assert b.base_uri == "s3://bkt/feeds/provider=p/resource=r/version=1/run=r1"
+
+    def test_source_ingest_from_path_preserves_template_only_root(self):
+        b = SourceIngestBundle.from_path(
+            "{{ params.root }}/feeds",
+            provider="p",
+            resource="r",
+            version="1",
+            run="r1",
+        )
+        assert b.bucket == ""
+        assert b.base_uri == (
+            "{{ params.root }}/feeds/provider=p/resource=r/version=1/run=r1"
+        )
 
     def test_source_ingest_from_path_keeps_namespace_and_root(self):
         b = SourceIngestBundle.from_path(
