@@ -40,7 +40,17 @@ def report_and_drop_failing_rows(
     path: str,
     violating_entity: ViolatingEntityIdentifier,
 ) -> "DataFrame":
-    """Write every check failure and return the rows that pass every check."""
+    """Write every check failure and return the rows that pass every check.
+
+    Args:
+        df: Rows to validate.
+        checks: Row checks to apply.
+        path: Violation partition output path.
+        violating_entity: SQL expressions identifying violating entities.
+
+    Returns:
+        Rows that pass every check.
+    """
     passing, failing = separate_passing_and_failing_rows(df, checks)
     _overwrite_partitions(failing, [c.name for c in checks], path, violating_entity)
     return passing
@@ -52,7 +62,17 @@ def report_failing_rows(
     path: str,
     violating_entity: ViolatingEntityIdentifier,
 ) -> "DataFrame":
-    """Write every check failure and return every input row."""
+    """Write every check failure and return every input row.
+
+    Args:
+        df: Rows to validate.
+        checks: Row checks to apply.
+        path: Violation partition output path.
+        violating_entity: SQL expressions identifying violating entities.
+
+    Returns:
+        The unchanged input DataFrame.
+    """
     _, failing = separate_passing_and_failing_rows(df, checks)
     _overwrite_partitions(failing, [c.name for c in checks], path, violating_entity)
     return df
@@ -61,7 +81,18 @@ def report_failing_rows(
 def separate_passing_and_failing_rows(
     df: "DataFrame", checks: list[RowCheck]
 ) -> tuple["DataFrame", "DataFrame"]:
-    """Return passing rows and one failing row per failed check."""
+    """Return passing rows and one failing row per failed check.
+
+    Args:
+        df: Rows to validate.
+        checks: Row checks to apply.
+
+    Returns:
+        A tuple containing passing rows and failing rows.
+
+    Raises:
+        ValueError: If no row checks are supplied or a check is invalid.
+    """
     import pyspark.sql.functions as F
 
     if not checks:
@@ -139,7 +170,17 @@ def write_violation_partitions(
     path: str,
     violating_entity: ViolatingEntityIdentifier,
 ) -> None:
-    """Overwrite one Violation Store partition for every listed check."""
+    """Overwrite one Violation Store partition for every listed check.
+
+    Args:
+        failing: Shaped failing rows.
+        checks: Row checks or violation names to create partitions for.
+        path: Violation partition output path.
+        violating_entity: SQL expressions identifying violating entities.
+
+    Raises:
+        ValueError: If a violation name is invalid or a failing row is unnamed.
+    """
     listed = [c if isinstance(c, str) else c.name for c in checks]
     _overwrite_partitions(
         failing, listed, path, violating_entity, include_unlisted=True
@@ -212,7 +253,14 @@ def _unlisted_names(violations: "DataFrame", listed: list[str]) -> list[str]:
 def identify_by_first_source(
     geometry: str = "geometry",
 ) -> ViolatingEntityIdentifier:
-    """Identify an Overture feature by first source."""
+    """Identify an Overture feature by first source.
+
+    Args:
+        geometry: SQL expression yielding geometry in WKB form.
+
+    Returns:
+        SQL expressions identifying each violating entity.
+    """
     from overture_core.entity_violations.row_check import (
         identify_by_first_source as core_identify,
     )
@@ -227,7 +275,17 @@ def invalid_geometry_check(
     precision: int | None = None,
     context: dict[str, str] | None = None,
 ) -> RowCheck:
-    """Create a NULL, invalid, or empty WKB geometry check."""
+    """Create a NULL, invalid, or empty WKB geometry check.
+
+    Args:
+        name: Lowercase path-safe violation name.
+        geometry: SQL expression yielding geometry in WKB form.
+        precision: Optional precision used to test empty geometry.
+        context: Additional string context entries.
+
+    Returns:
+        A Spark-bound row check for invalid or empty geometry.
+    """
     from overture_core.entity_violations.row_check import (
         invalid_geometry_check as core_invalid_geometry_check,
     )

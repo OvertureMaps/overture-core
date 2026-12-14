@@ -15,7 +15,14 @@ parse_csv_list = _parse_csv_list
 
 
 def one_row_per_key_sql(view_name: str) -> str:
-    """Select one row per MERGE key, keeping the highest severity."""
+    """Select one row per MERGE key, keeping the highest severity.
+
+    Args:
+        view_name: Registered Spark temp view containing violation rows.
+
+    Returns:
+        Spark SQL selecting one row per MERGE key.
+    """
     return f"""
         SELECT {_VIOLATION_COLUMNS}
         FROM (
@@ -42,7 +49,17 @@ def merge_violations(
     view_name: str = "v_violations",
     skip_unchanged_updates: bool = False,
 ) -> "DataFrame":
-    """Upsert one row per key from view_name into table_name."""
+    """Upsert one row per key from view_name into table_name.
+
+    Args:
+        spark: Active Spark session.
+        table_name: Fully qualified entity violations table name.
+        view_name: Registered Spark temp view containing violation rows.
+        skip_unchanged_updates: Whether unchanged payloads skip the update branch.
+
+    Returns:
+        Spark DataFrame for the executed MERGE statement.
+    """
     when_matched = "WHEN MATCHED THEN"
     if skip_unchanged_updates:
         when_matched = """WHEN MATCHED AND NOT (

@@ -27,7 +27,14 @@ def _require_sql_expressions(owner: object, *field_names: str) -> None:
 
 @dataclass(frozen=True)
 class RowCheck:
-    """A named SQL boolean: rows where fails_when is true fail the check."""
+    """A named SQL boolean: rows where fails_when is true fail the check.
+
+    Attributes:
+        name: Lowercase path-safe violation name.
+        fails_when: SQL expression that identifies failing rows.
+        severity: Violation severity.
+        context: SQL expression producing a string map of context.
+    """
 
     name: str
     fails_when: str
@@ -47,7 +54,17 @@ class RowCheck:
         severity: int = 1,
         context: str = "CAST(NULL AS map<string,string>)",
     ) -> "RowCheck":
-        """Create a check that fails when passes_when is false or NULL."""
+        """Create a check that fails when passes_when is false or NULL.
+
+        Args:
+            name: Lowercase path-safe violation name.
+            passes_when: SQL expression that identifies passing rows.
+            severity: Violation severity.
+            context: SQL expression producing a string map of context.
+
+        Returns:
+            A row check with a complementing fail expression.
+        """
         return cls(
             name,
             f"NOT COALESCE({passes_when}, false)",
@@ -58,7 +75,14 @@ class RowCheck:
 
 @dataclass(frozen=True)
 class ViolatingEntityIdentifier:
-    """SQL expressions locating the entity a failing row belongs to."""
+    """SQL expressions locating the entity a failing row belongs to.
+
+    Attributes:
+        dataset: SQL expression yielding the source dataset.
+        id: SQL expression yielding the entity identifier.
+        version: SQL expression yielding the entity version.
+        geometry: SQL expression yielding geometry in WKB form.
+    """
 
     dataset: str
     id: str
@@ -72,7 +96,14 @@ class ViolatingEntityIdentifier:
 def identify_by_first_source(
     geometry: str = "geometry",
 ) -> ViolatingEntityIdentifier:
-    """Identify an entity by its id and first source."""
+    """Identify an entity by its id and first source.
+
+    Args:
+        geometry: SQL expression yielding geometry in WKB form.
+
+    Returns:
+        SQL expressions identifying each violating entity.
+    """
     return ViolatingEntityIdentifier(
         dataset="sources[0].dataset",
         id="id",
@@ -88,7 +119,17 @@ def invalid_geometry_check(
     precision: int | None = None,
     context: dict[str, str] | None = None,
 ) -> RowCheck:
-    """Create a check for NULL, invalid, or empty WKB geometry."""
+    """Create a check for NULL, invalid, or empty WKB geometry.
+
+    Args:
+        name: Lowercase path-safe violation name.
+        geometry: SQL expression yielding geometry in WKB form.
+        precision: Optional precision used to test empty geometry.
+        context: Additional string context entries.
+
+    Returns:
+        A row check for invalid or empty geometry.
+    """
     geom = f"ST_GeomFromWKB({geometry})"
     reduced = (
         geom

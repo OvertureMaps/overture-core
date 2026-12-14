@@ -7,7 +7,11 @@ if TYPE_CHECKING:
 
 
 def get_feature_violations_schema() -> "StructType":
-    """Return the Spark schema for entity violation rows."""
+    """Return the Spark schema for entity violation rows.
+
+    Returns:
+        StructType matching the entity violations table contract.
+    """
     from pyspark.sql.types import (
         BinaryType,
         IntegerType,
@@ -41,7 +45,11 @@ def get_feature_violations_schema() -> "StructType":
 
 
 def get_entity_fast_forward_schema() -> "StructType":
-    """Return the Spark schema for entity fast-forward rows."""
+    """Return the Spark schema for entity fast-forward rows.
+
+    Returns:
+        StructType matching the entity fast-forward table contract.
+    """
     from pyspark.sql.types import StringType, StructField, StructType
 
     return StructType(

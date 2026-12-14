@@ -38,7 +38,18 @@ def _verify_namespace_exists(spark: "SparkSession", table_name: str) -> None:
 def create_entity_violations_table(
     spark: "SparkSession", table_name: str
 ) -> "DataFrame":
-    """Create the entity violations Iceberg table if it does not exist."""
+    """Create the entity violations Iceberg table if it does not exist.
+
+    Args:
+        spark: Active Spark session.
+        table_name: Fully qualified Iceberg table name.
+
+    Returns:
+        Spark result for the CREATE TABLE statement.
+
+    Raises:
+        RuntimeError: If the namespace cannot be resolved.
+    """
     _verify_namespace_exists(spark, table_name)
 
     result = spark.sql(
@@ -68,7 +79,18 @@ def create_entity_violations_table(
 def create_entity_fast_forward_table(
     spark: "SparkSession", table_name: str
 ) -> "DataFrame":
-    """Create the entity fast-forward Iceberg table if it does not exist."""
+    """Create the entity fast-forward Iceberg table if it does not exist.
+
+    Args:
+        spark: Active Spark session.
+        table_name: Fully qualified Iceberg table name.
+
+    Returns:
+        Spark result for the CREATE TABLE statement.
+
+    Raises:
+        RuntimeError: If the namespace cannot be resolved.
+    """
     _verify_namespace_exists(spark, table_name)
 
     result = spark.sql(

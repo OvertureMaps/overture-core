@@ -9,6 +9,7 @@ Monorepo of independently released Python packages under `packages/`, managed wi
 - Lint from the repo root with the `ruff` version pinned in the root `pyproject.toml`: `ruff format --check` and `ruff check`.
 - Dependencies are floor-only, with no upper bounds. Consumers own ceilings.
 - Optional SDKs stay out of base dependencies: add a package extra and import the SDK lazily inside the helper.
+- Public classes and functions use Google-style docstrings. Document parameters with `Args`, results with `Returns`, failures with `Raises`, and dataclass fields with `Attributes`.
 
 ## Typing
 
