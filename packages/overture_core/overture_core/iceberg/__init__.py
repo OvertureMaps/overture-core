@@ -23,11 +23,14 @@ from overture_core.iceberg.catalog import (
     resolve_tags,
 )
 from overture_core.iceberg.tables import (
+    FieldSpec,
+    FieldType,
     TableRef,
     TableSpec,
     USER_PREFIX_ENV,
     registered_table_names,
     table_ref,
+    table_spec,
     user_prefix,
     user_table_ref,
 )
@@ -45,6 +48,8 @@ __all__ = [
     "CatalogSpec",
     "TableRef",
     "TableSpec",
+    "FieldSpec",
+    "FieldType",
     "MissingTags",
     "Platform",
     "get_current_snapshot_id",
@@ -53,6 +58,7 @@ __all__ = [
     "resolve_tags",
     "registered_table_names",
     "table_ref",
+    "table_spec",
     "user_prefix",
     "user_table_ref",
 ]

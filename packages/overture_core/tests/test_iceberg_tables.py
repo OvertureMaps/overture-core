@@ -154,6 +154,38 @@ class TestParseRegistry:
             "t", "s3tables_catalog", "db", "t", "none"
         )
 
+    def test_parses_schema_metadata_without_table_specific_logic(self):
+        text = """
+[tables.future_table]
+catalog = "s3tables_catalog"
+database = "future"
+table = "items"
+dev_prefix = "table"
+fields = [
+    { name = "id", type = "string", nullable = false },
+    { name = "payload", type = "struct", nullable = true, fields = [
+        { name = "count", type = "integer", nullable = true },
+    ] },
+]
+partition_by = ["bucket(16, id)"]
+properties = { format = "parquet", write_compression = "zstd" }
+"""
+        spec = _parse_registry(text)["future_table"]
+        assert spec.fields == (
+            {"name": "id", "type": "string", "nullable": False},
+            {
+                "name": "payload",
+                "type": "struct",
+                "nullable": True,
+                "fields": ({"name": "count", "type": "integer", "nullable": True},),
+            },
+        )
+        assert spec.partition_by == ("bucket(16, id)",)
+        assert spec.properties == (
+            ("format", "parquet"),
+            ("write_compression", "zstd"),
+        )
+
     @pytest.mark.parametrize(
         ("text", "message"),
         [

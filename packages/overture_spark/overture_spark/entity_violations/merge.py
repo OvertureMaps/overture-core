@@ -2,19 +2,19 @@
 
 from typing import TYPE_CHECKING
 
-from overture_core.entity_violations.contract import (
-    get_feature_violations_contract,
-)
 from overture_core.entity_violations import parse_csv_list as _parse_csv_list
+from overture_core.iceberg.tables import table_spec
 
 if TYPE_CHECKING:
     from pyspark.sql import DataFrame, SparkSession
 
-_CONTRACT = get_feature_violations_contract()
-_VIOLATION_COLUMNS = ", ".join(field["name"] for field in _CONTRACT["fields"])
+_SPEC = table_spec("entity_violations")
+_VIOLATION_COLUMNS = ", ".join(field["name"] for field in _SPEC.fields)
 _INSERT_COLUMNS = _VIOLATION_COLUMNS
+_MERGE_KEY = ("dataset", "violation_name", "id", "version", "counterpart")
+_UPDATE_COLUMNS_NAMES = ("severity", "geometry", "context")
 _UPDATE_COLUMNS = ",\n                ".join(
-    f"{column} = s.{column}" for column in _CONTRACT["update_columns"]
+    f"{column} = s.{column}" for column in _UPDATE_COLUMNS_NAMES
 )
 
 parse_csv_list = _parse_csv_list
@@ -33,7 +33,7 @@ def one_row_per_key_sql(view_name: str) -> str:
         "IF(counterpart.id IS NULL, NULL, counterpart)"
         if column == "counterpart"
         else column
-        for column in _CONTRACT["merge_key"]
+        for column in _MERGE_KEY
     )
     return f"""
         SELECT {_VIOLATION_COLUMNS}
@@ -71,7 +71,7 @@ def merge_violations(
     when_matched = "WHEN MATCHED THEN"
     if skip_unchanged_updates:
         unchanged = "\n                AND ".join(
-            f"v.{column} <=> s.{column}" for column in _CONTRACT["update_columns"]
+            f"v.{column} <=> s.{column}" for column in _UPDATE_COLUMNS_NAMES
         )
         when_matched = f"""WHEN MATCHED AND NOT (
                 {unchanged}
@@ -98,7 +98,7 @@ def merge_violations(
                 {_UPDATE_COLUMNS}
         WHEN NOT MATCHED THEN
             INSERT ({_INSERT_COLUMNS})
-            VALUES ({", ".join(f"s.{field['name']}" for field in _CONTRACT["fields"])})
+            VALUES ({", ".join(f"s.{field['name']}" for field in _SPEC.fields)})
         """
     )
     merge_result.collect()

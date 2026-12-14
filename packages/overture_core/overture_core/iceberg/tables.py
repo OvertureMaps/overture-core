@@ -12,13 +12,22 @@ from dataclasses import dataclass
 from functools import cache
 from importlib import resources
 from string import Formatter
-from typing import Literal, TypeGuard, get_args
+from typing import Literal, NotRequired, TypeGuard, TypedDict, get_args
 
 from overture_core.iceberg.catalog import CatalogAlias
 
 DevPrefix = Literal["table", "database", "none"]
+FieldType = Literal["string", "binary", "integer", "struct"]
 
-_FIELDS = frozenset({"catalog", "database", "table", "dev_prefix"})
+_REQUIRED_FIELDS = frozenset({"catalog", "database", "table", "dev_prefix"})
+_OPTIONAL_FIELDS = frozenset(
+    {
+        "fields",
+        "partition_by",
+        "properties",
+    }
+)
+_ENTRY_FIELDS = _REQUIRED_FIELDS | _OPTIONAL_FIELDS
 _IDENTIFIER = re.compile(r"\w+", re.ASCII)
 
 USER_PREFIX_ENV = "OVERTURE_USER_PREFIX"
@@ -32,6 +41,13 @@ def _is_dev_prefix(value: object) -> TypeGuard[DevPrefix]:
     return value in get_args(DevPrefix)
 
 
+class FieldSpec(TypedDict):
+    name: str
+    type: FieldType
+    nullable: bool
+    fields: NotRequired[tuple["FieldSpec", ...]]
+
+
 @dataclass(frozen=True)
 class TableSpec:
     """One registry entry. ``database`` and ``table`` may hold ``{placeholders}``."""
@@ -41,6 +57,9 @@ class TableSpec:
     database: str
     table: str
     dev_prefix: DevPrefix
+    fields: tuple[FieldSpec, ...] = ()
+    partition_by: tuple[str, ...] = ()
+    properties: tuple[tuple[str, str], ...] = ()
 
     @property
     def placeholders(self) -> frozenset[str]:
@@ -71,11 +90,73 @@ class TableRef:
         return f"{self.database}.{self.table}"
 
 
+def _is_field_type(value: object) -> TypeGuard[FieldType]:
+    return value in get_args(FieldType)
+
+
+def _parse_fields(raw: object, label: str) -> tuple[FieldSpec, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ValueError(f"{label}: expected a list")
+    fields: list[FieldSpec] = []
+    for index, entry in enumerate(raw):
+        field_label = f"{label}[{index}]"
+        if not isinstance(entry, dict):
+            raise ValueError(f"{field_label}: expected a field")
+        missing = sorted({"name", "type", "nullable"} - entry.keys())
+        unknown = sorted(entry.keys() - {"name", "type", "nullable", "fields"})
+        if missing or unknown:
+            raise ValueError(
+                f"{field_label}: missing keys {missing}, unknown keys {unknown}"
+            )
+        name, kind, nullable = entry["name"], entry["type"], entry["nullable"]
+        if not isinstance(name, str):
+            raise ValueError(f"{field_label}.name must be a string")
+        if not _is_field_type(kind):
+            raise ValueError(f"{field_label}.type is unknown: {kind!r}")
+        if not isinstance(nullable, bool):
+            raise ValueError(f"{field_label}.nullable must be a boolean")
+        field: FieldSpec = {"name": name, "type": kind, "nullable": nullable}
+        if "fields" in entry:
+            if kind != "struct":
+                raise ValueError(f"{field_label}: nested fields require type 'struct'")
+            field["fields"] = _parse_fields(entry["fields"], f"{field_label}.fields")
+        fields.append(field)
+    return tuple(fields)
+
+
+def _parse_string_list(raw: object, label: str) -> tuple[str, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ValueError(f"{label}: expected a list")
+    values: list[str] = []
+    for value in raw:
+        if not isinstance(value, str):
+            raise ValueError(f"{label}: every value must be a string")
+        values.append(value)
+    return tuple(values)
+
+
+def _parse_properties(raw: object, label: str) -> tuple[tuple[str, str], ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, dict):
+        raise ValueError(f"{label}: expected a table")
+    properties: list[tuple[str, str]] = []
+    for name, value in raw.items():
+        if not isinstance(name, str) or not isinstance(value, str):
+            raise ValueError(f"{label}: property names and values must be strings")
+        properties.append((name, value))
+    return tuple(properties)
+
+
 def _parse_entry(name: str, raw: object) -> TableSpec:
     if not isinstance(raw, dict):
         raise ValueError(f"{name!r}: expected a table, got {type(raw).__name__}")
-    missing = sorted(_FIELDS - raw.keys())
-    unknown = sorted(raw.keys() - _FIELDS)
+    missing = sorted(_REQUIRED_FIELDS - raw.keys())
+    unknown = sorted(raw.keys() - _ENTRY_FIELDS)
     if missing or unknown:
         raise ValueError(f"{name!r}: missing keys {missing}, unknown keys {unknown}")
     catalog, database, table, dev_prefix = (
@@ -90,7 +171,19 @@ def _parse_entry(name: str, raw: object) -> TableSpec:
         raise ValueError(f"{name!r}: unknown catalog {catalog!r}")
     if not _is_dev_prefix(dev_prefix):
         raise ValueError(f"{name!r}: unknown dev_prefix {dev_prefix!r}")
-    return TableSpec(name, catalog, database, table, dev_prefix)
+    fields = _parse_fields(raw.get("fields"), f"{name}.fields")
+    partition_by = _parse_string_list(raw.get("partition_by"), f"{name}.partition_by")
+    properties = _parse_properties(raw.get("properties"), f"{name}.properties")
+    return TableSpec(
+        name,
+        catalog,
+        database,
+        table,
+        dev_prefix,
+        fields,
+        partition_by,
+        properties,
+    )
 
 
 def _parse_registry(text: str) -> dict[str, TableSpec]:
@@ -111,6 +204,26 @@ def _registry() -> dict[str, TableSpec]:
 def registered_table_names() -> tuple[str, ...]:
     """Names accepted by ``table_ref``."""
     return tuple(_registry())
+
+
+def table_spec(name: str) -> TableSpec:
+    """Return a registered table's complete registry entry.
+
+    Args:
+        name: Logical table name from ``tables.toml``.
+
+    Returns:
+        The registered table specification, including optional schema metadata.
+
+    Raises:
+        ValueError: If the logical table name is not registered.
+    """
+    spec = _registry().get(name)
+    if spec is None:
+        raise ValueError(
+            f"Unknown Iceberg table {name!r}; registered: {sorted(_registry())}"
+        )
+    return spec
 
 
 def table_ref(name: str, namespace: str = "", **params: str) -> TableRef:

@@ -2,11 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from overture_core.entity_violations.contract import (
-    FieldSpec,
-    get_entity_fast_forward_contract,
-    get_feature_violations_contract,
-)
+from overture_core.iceberg.tables import FieldSpec, table_spec
 
 if TYPE_CHECKING:
     from pyspark.sql.types import StructField, StructType
@@ -41,10 +37,7 @@ def get_feature_violations_schema() -> "StructType":
     Returns:
         StructType matching the entity violations table contract.
     """
-    from pyspark.sql.types import StructType
-
-    contract = get_feature_violations_contract()
-    return StructType([_struct_field(field) for field in contract["fields"]])
+    return get_spark_schema("entity_violations")
 
 
 def get_entity_fast_forward_schema() -> "StructType":
@@ -53,7 +46,22 @@ def get_entity_fast_forward_schema() -> "StructType":
     Returns:
         StructType matching the entity fast-forward table contract.
     """
+    return get_spark_schema("entity_fast_forward")
+
+
+def get_spark_schema(table_name: str) -> "StructType":
+    """Build a Spark schema from a registered Iceberg table spec.
+
+    Args:
+        table_name: Logical table name in overture-core's Iceberg registry.
+
+    Returns:
+        StructType built from the registered field definitions.
+
+    Raises:
+        ValueError: If the logical table name is not registered.
+    """
     from pyspark.sql.types import StructType
 
-    contract = get_entity_fast_forward_contract()
-    return StructType([_struct_field(field) for field in contract["fields"]])
+    spec = table_spec(table_name)
+    return StructType([_struct_field(field) for field in spec.fields])

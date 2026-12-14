@@ -3,23 +3,17 @@
 import pytest
 
 from overture_core.entity_violations import (
-    ENTITY_FAST_FORWARD_FIELDS,
-    FEATURE_VIOLATIONS_CONTRACT,
-    FEATURE_VIOLATIONS_FIELDS,
-    get_entity_fast_forward_contract,
-    get_feature_violations_contract,
-    parse_csv_list,
-)
-from overture_core.entity_violations import (
     RowCheck,
     ViolatingEntityIdentifier,
     identify_by_first_source,
+    parse_csv_list,
 )
+from overture_core.iceberg.tables import table_spec
 
 
-def test_feature_violation_contract_preserves_fields_and_nullability():
-    contract = get_feature_violations_contract()
-    assert tuple(field["name"] for field in contract["fields"]) == (
+def test_feature_violation_table_spec_preserves_fields_and_nullability():
+    spec = table_spec("entity_violations")
+    assert tuple(field["name"] for field in spec.fields) == (
         "dataset",
         "violation_name",
         "id",
@@ -29,7 +23,7 @@ def test_feature_violation_contract_preserves_fields_and_nullability():
         "context",
         "counterpart",
     )
-    assert tuple(field["nullable"] for field in contract["fields"]) == (
+    assert tuple(field["nullable"] for field in spec.fields) == (
         False,
         False,
         False,
@@ -39,29 +33,25 @@ def test_feature_violation_contract_preserves_fields_and_nullability():
         True,
         True,
     )
-    assert contract["partition_by"] == (
+    assert spec.partition_by == (
         "violation_name",
         "bucket(20, dataset)",
     )
-    assert contract["properties"] == (
+    assert spec.properties == (
         ("vacuum_max_snapshot_age_seconds", "2592000"),
         ("format", "parquet"),
         ("write_compression", "zstd"),
     )
-    assert contract["merge_key"] == (
-        "dataset",
-        "violation_name",
-        "id",
-        "version",
-        "counterpart",
+    assert spec.fields[-1]["fields"] == (
+        {"name": "dataset", "type": "string", "nullable": True},
+        {"name": "id", "type": "string", "nullable": True},
+        {"name": "version", "type": "string", "nullable": True},
     )
-    assert contract["fields"] == FEATURE_VIOLATIONS_FIELDS
-    assert contract == FEATURE_VIOLATIONS_CONTRACT
 
 
-def test_fast_forward_contract_preserves_fields():
-    contract = get_entity_fast_forward_contract()
-    assert tuple(field["name"] for field in contract["fields"]) == (
+def test_fast_forward_table_spec_preserves_fields():
+    spec = table_spec("entity_fast_forward")
+    assert tuple(field["name"] for field in spec.fields) == (
         "dataset",
         "violation_name",
         "id",
@@ -70,10 +60,7 @@ def test_fast_forward_contract_preserves_fields():
         "created_by",
         "created_date",
     )
-    assert contract["partition_by"] == ("violation_name",)
-    assert contract["fields"] == ENTITY_FAST_FORWARD_FIELDS
-    assert contract["merge_key"] == ()
-    assert contract["update_columns"] == ()
+    assert spec.partition_by == ("violation_name",)
 
 
 def test_parse_csv_list():

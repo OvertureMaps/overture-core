@@ -2,12 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from overture_core.entity_violations.contract import (
-    FieldSpec,
-    IcebergTableContract,
-    get_entity_fast_forward_contract,
-    get_feature_violations_contract,
-)
+from overture_core.iceberg.tables import FieldSpec, TableSpec, table_spec
 
 if TYPE_CHECKING:
     from pyspark.sql import DataFrame, SparkSession
@@ -58,15 +53,53 @@ def _ddl_type(field: FieldSpec) -> str:
     )
 
 
-def _ddl_table(contract: IcebergTableContract) -> tuple[str, str, str]:
+def _ddl_table(spec: TableSpec) -> tuple[str, str, str]:
     columns = ",\n            ".join(
-        f"{field['name']} {_ddl_type(field)}" for field in contract["fields"]
+        f"{field['name']} {_ddl_type(field)}" for field in spec.fields
     )
-    partition_by = ", ".join(contract["partition_by"])
+    partition_by = ", ".join(spec.partition_by)
     properties = ",\n            ".join(
-        f"'{name}'='{value}'" for name, value in contract["properties"]
+        f"'{name}'='{value}'" for name, value in spec.properties
     )
     return columns, partition_by, properties
+
+
+def create_iceberg_table(
+    spark: "SparkSession",
+    table_name: str,
+    spec_name: str,
+) -> "DataFrame":
+    """Create a registered Iceberg table from its TOML table spec.
+
+    Args:
+        spark: Active Spark session.
+        table_name: Fully qualified Iceberg table name.
+        spec_name: Logical table name in overture-core's Iceberg registry.
+
+    Returns:
+        Spark result for the CREATE TABLE statement.
+
+    Raises:
+        RuntimeError: If the namespace cannot be resolved.
+        ValueError: If spec_name is not registered.
+    """
+    _verify_namespace_exists(spark, table_name)
+    spec = table_spec(spec_name)
+    columns, partition_by, properties = _ddl_table(spec)
+
+    result = spark.sql(
+        f"""
+        CREATE TABLE IF NOT EXISTS {table_name} (
+            {columns}
+        ) USING iceberg
+        PARTITIONED BY ({partition_by})
+        TBLPROPERTIES (
+            {properties}
+        )
+    """
+    )
+    result.collect()
+    return result
 
 
 def create_entity_violations_table(
@@ -84,23 +117,7 @@ def create_entity_violations_table(
     Raises:
         RuntimeError: If the namespace cannot be resolved.
     """
-    _verify_namespace_exists(spark, table_name)
-    contract = get_feature_violations_contract()
-    columns, partition_by, properties = _ddl_table(contract)
-
-    result = spark.sql(
-        f"""
-        CREATE TABLE IF NOT EXISTS {table_name} (
-            {columns}
-        ) USING iceberg
-        PARTITIONED BY ({partition_by})
-        TBLPROPERTIES (
-            {properties}
-        )
-    """
-    )
-    result.collect()
-    return result
+    return create_iceberg_table(spark, table_name, "entity_violations")
 
 
 def create_entity_fast_forward_table(
@@ -118,20 +135,4 @@ def create_entity_fast_forward_table(
     Raises:
         RuntimeError: If the namespace cannot be resolved.
     """
-    _verify_namespace_exists(spark, table_name)
-    contract = get_entity_fast_forward_contract()
-    columns, partition_by, properties = _ddl_table(contract)
-
-    result = spark.sql(
-        f"""
-        CREATE TABLE IF NOT EXISTS {table_name} (
-            {columns}
-        ) USING iceberg
-        PARTITIONED BY ({partition_by})
-        TBLPROPERTIES (
-            {properties}
-        )
-    """
-    )
-    result.collect()
-    return result
+    return create_iceberg_table(spark, table_name, "entity_fast_forward")

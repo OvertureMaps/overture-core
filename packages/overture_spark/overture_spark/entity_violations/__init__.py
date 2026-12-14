@@ -8,8 +8,10 @@ from overture_spark.entity_violations.merge import (
 from overture_spark.entity_violations.schema import (
     get_entity_fast_forward_schema,
     get_feature_violations_schema,
+    get_spark_schema,
 )
 from overture_spark.entity_violations.tables import (
+    create_iceberg_table,
     create_entity_fast_forward_table,
     create_entity_violations_table,
 )
@@ -29,8 +31,10 @@ __all__ = [
     "FIRST_SOURCE_RECORD_ID_CONTEXT",
     "create_entity_fast_forward_table",
     "create_entity_violations_table",
+    "create_iceberg_table",
     "get_entity_fast_forward_schema",
     "get_feature_violations_schema",
+    "get_spark_schema",
     "RowCheck",
     "ViolatingEntityIdentifier",
     "merge_violations",
