@@ -320,3 +320,23 @@ class HadoopAwsInstaller:
                 if file.startswith("hadoop-client-api-"):
                     return os.path.splitext(file)[0].replace("hadoop-client-api-", "")
         return None
+
+
+from overture_spark.entity_violations import (  # noqa: E402
+    FIRST_SOURCE_RECORD_ID_CONTEXT as FIRST_SOURCE_RECORD_ID_CONTEXT,
+    create_entity_fast_forward_table as create_entity_fast_forward_table,
+    create_entity_violations_table as create_entity_violations_table,
+    get_entity_fast_forward_schema as get_entity_fast_forward_schema,
+    get_feature_violations_schema as get_feature_violations_schema,
+    identify_by_first_source as identify_by_first_source,
+    invalid_geometry_check as invalid_geometry_check,
+    merge_violations as merge_violations,
+    one_row_per_key_sql as one_row_per_key_sql,
+    parse_csv_list as parse_csv_list,
+    RowCheck as RowCheck,
+    ViolatingEntityIdentifier as ViolatingEntityIdentifier,
+    report_and_drop_failing_rows as report_and_drop_failing_rows,
+    report_failing_rows as report_failing_rows,
+    separate_passing_and_failing_rows as separate_passing_and_failing_rows,
+    write_violation_partitions as write_violation_partitions,
+)
