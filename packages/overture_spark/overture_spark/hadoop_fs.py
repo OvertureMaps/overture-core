@@ -18,6 +18,32 @@ from typing import TYPE_CHECKING, Any, cast
 if TYPE_CHECKING:
     from pyspark.sql import SparkSession
 
+__all__ = [
+    "copy_local_file",
+    "delete_prefix",
+    "file_size",
+    "list_files",
+    "read_json",
+    "read_text",
+    "to_s3a",
+    "write_text",
+]
+
+
+def to_s3a(uri: str) -> str:
+    """Convert a leading S3 URI scheme to S3A.
+
+    Args:
+        uri: The URI or local path to convert.
+
+    Returns:
+        The URI with a leading ``s3://`` replaced by ``s3a://``.
+        Other schemes and local paths are unchanged.
+    """
+    if uri.startswith("s3://"):
+        return "s3a://" + uri[len("s3://") :]
+    return uri
+
 
 def normalize_s3_uri(uri: str) -> str:
     """Normalize an S3 URI to the S3A scheme used by Spark Hadoop.
@@ -38,8 +64,7 @@ def _jvm(spark: SparkSession) -> Any:
 
 
 def _path_and_fs(spark: SparkSession, uri: str) -> tuple[Any, Any]:
-    if uri.startswith("s3://"):
-        uri = "s3a://" + uri[len("s3://") :]
+    uri = to_s3a(uri)
     path = _jvm(spark).org.apache.hadoop.fs.Path(uri)
     return path, path.getFileSystem(cast("Any", spark._jsc).hadoopConfiguration())
 
