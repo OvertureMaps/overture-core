@@ -73,7 +73,10 @@ def report_and_drop_failing_rows(
         Rows that pass every check.
     """
     passing, failing = separate_passing_and_failing_rows(df, checks)
-    _overwrite_partitions(failing, [c.name for c in checks], path, violating_entity)
+    try:
+        _overwrite_partitions(failing, [c.name for c in checks], path, violating_entity)
+    finally:
+        unpersist_row_check_cache(passing, failing)
     return passing
 
 
@@ -95,8 +98,28 @@ def report_failing_rows(
         The unchanged input DataFrame.
     """
     _, failing = separate_passing_and_failing_rows(df, checks)
-    _overwrite_partitions(failing, [c.name for c in checks], path, violating_entity)
+    try:
+        _overwrite_partitions(failing, [c.name for c in checks], path, violating_entity)
+    finally:
+        unpersist_row_check_cache(df, failing)
     return df
+
+
+def unpersist_row_check_cache(*dataframes: "DataFrame") -> None:
+    """Release the shared cache owned by row-separation outputs.
+
+    Args:
+        dataframes: Passing or failing outputs from row-separation calls.
+    """
+    caches: list[object] = []
+    for df in dataframes:
+        cache = getattr(df, "_overture_row_check_cache", None)
+        if cache is not None and all(cache is not other for other in caches):
+            caches.append(cache)
+    for cache in caches:
+        unpersist = getattr(cache, "unpersist", None)
+        if callable(unpersist):
+            unpersist()
 
 
 def separate_passing_and_failing_rows(
@@ -195,6 +218,8 @@ def separate_passing_and_failing_rows(
     for flag in flags:
         any_fails = any_fails | F.col(flag)
     passing = flagged.where(~any_fails).drop(*flags)
+    setattr(passing, "_overture_row_check_cache", flagged)
+    setattr(failing, "_overture_row_check_cache", flagged)
     return passing, failing
 
 
@@ -328,17 +353,13 @@ def _overwrite_partitions(
         from pyspark.sql import DataFrame
         from pyspark import StorageLevel
 
-        violations = (
-            DataFrame(
-                spark._jsparkSession.createDataFrame(
-                    spark.read.parquet(f"{staging}/*.parquet")._jdf.rdd(),
-                    shaped._jdf.schema(),
-                ),
-                spark,
-            )
-            .repartition("violation_name")
-            .persist(StorageLevel.DISK_ONLY)
-        )
+        violations = DataFrame(
+            spark._jsparkSession.createDataFrame(
+                spark.read.parquet(f"{staging}/*.parquet")._jdf.rdd(),
+                shaped._jdf.schema(),
+            ),
+            spark,
+        ).persist(StorageLevel.DISK_ONLY)
         try:
             if include_unlisted:
                 names = names + _unlisted_names(violations, names)

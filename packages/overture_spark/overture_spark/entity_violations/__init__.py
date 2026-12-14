@@ -15,8 +15,10 @@ from overture_spark.entity_violations.row_check import (
     report_and_drop_failing_rows,
     report_failing_rows,
     separate_passing_and_failing_rows,
+    unpersist_row_check_cache,
     write_violation_partitions,
 )
+from overture_spark.entity_violations.update import EntityViolationsUpdate
 
 __all__ = [
     "FIRST_SOURCE_RECORD_ID_CONTEXT",
@@ -31,5 +33,7 @@ __all__ = [
     "report_and_drop_failing_rows",
     "report_failing_rows",
     "separate_passing_and_failing_rows",
+    "unpersist_row_check_cache",
     "write_violation_partitions",
+    "EntityViolationsUpdate",
 ]

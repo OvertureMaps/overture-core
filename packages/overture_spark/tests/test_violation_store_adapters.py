@@ -15,6 +15,7 @@ from overture_spark.iceberg.tables import (
     maintain_iceberg_table,
     verify_namespace_exists,
 )
+from overture_spark.entity_violations.update import EntityViolationsUpdate
 from overture_spark.entity_violations.row_check import invalid_geometry_check
 from overture_spark.entity_violations.row_check import (
     RowCheck,
@@ -24,6 +25,7 @@ from overture_spark.entity_violations.row_check import (
     report_and_drop_failing_rows,
     report_failing_rows,
     separate_passing_and_failing_rows,
+    unpersist_row_check_cache,
     write_violation_partitions,
 )
 
@@ -87,6 +89,102 @@ def test_migration_helpers_are_exported_at_package_level():
     assert "PARTITION BY" in overture_spark.one_row_per_key_sql("v_violations")
     assert overture_spark.violation_counts is violation_counts
     assert overture_spark.VIOLATION_COUNT_METRIC == "ViolationCount"
+    assert overture_spark.EntityViolationsUpdate is EntityViolationsUpdate
+
+
+def test_unpersist_row_check_cache_releases_shared_cache_once():
+    cache = MagicMock()
+    passing = MagicMock()
+    failing = MagicMock()
+    passing._overture_row_check_cache = cache
+    failing._overture_row_check_cache = cache
+
+    unpersist_row_check_cache(passing, failing)
+
+    cache.unpersist.assert_called_once_with()
+
+
+def test_report_helper_releases_row_check_cache_on_write_failure(monkeypatch):
+    import overture_spark.entity_violations.row_check as row_check_module
+
+    passing = MagicMock()
+    failing = MagicMock()
+    cleanup = MagicMock()
+    monkeypatch.setattr(
+        row_check_module,
+        "separate_passing_and_failing_rows",
+        lambda _df, _checks: (passing, failing),
+    )
+
+    def fail_write(_failing, _names, _path, _entity):
+        raise RuntimeError("write failed")
+
+    monkeypatch.setattr(row_check_module, "_overwrite_partitions", fail_write)
+    monkeypatch.setattr(
+        row_check_module,
+        "unpersist_row_check_cache",
+        cleanup,
+    )
+
+    with pytest.raises(RuntimeError, match="write failed"):
+        report_and_drop_failing_rows(
+            MagicMock(),
+            [RowCheck("bad", "id = 1")],
+            "s3://bucket/path",
+            ViolatingEntityIdentifier(
+                dataset="dataset",
+                id="id",
+                version="version",
+            ),
+        )
+    cleanup.assert_called_once_with(passing, failing)
+
+
+def test_entity_violations_update_job_owns_table_merge_and_metrics(monkeypatch):
+    import overture_spark.entity_violations.update as update_module
+
+    spark = MagicMock()
+    violations = MagicMock()
+    counts = MagicMock()
+    emitter = MagicMock()
+    factory = MagicMock(return_value=emitter)
+    spark.read.parquet.return_value = violations
+
+    create_table = MagicMock()
+    merge = MagicMock()
+    count = MagicMock(return_value=counts)
+    monkeypatch.setattr(update_module, "create_iceberg_table", create_table)
+    monkeypatch.setattr(update_module, "merge_violations", merge)
+    monkeypatch.setattr(update_module, "violation_counts", count)
+
+    job = EntityViolationsUpdate(metric_emitter_factory=factory)
+    job.spark = spark
+    job.result.params = {
+        "input_path": "s3://bucket/violations",
+        "entity_violations_table": "catalog.violations.entity_violations",
+        "stage": "stage",
+        "snapshot": "snapshot",
+    }
+
+    job.execute_job()
+
+    spark.read.parquet.assert_called_once_with("s3a://bucket/violations")
+    violations.createOrReplaceTempView.assert_called_once_with("v_violations")
+    create_table.assert_called_once_with(
+        spark,
+        "catalog.violations.entity_violations",
+        "entity_violations",
+    )
+    merge.assert_called_once_with(
+        spark,
+        "catalog.violations.entity_violations",
+        skip_unchanged_updates=True,
+    )
+    count.assert_called_once_with(violations)
+    emitter.record_dataframe.assert_called_once_with(counts)
+    assert job.violation_count_metrics is counts
+    assert factory.call_args.kwargs["stage"] == "stage"
+    assert factory.call_args.kwargs["snapshot"] == "snapshot"
 
 
 def test_create_iceberg_table_rejects_schema_less_spec():
