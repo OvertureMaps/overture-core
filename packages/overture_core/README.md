@@ -45,6 +45,7 @@ covers it; only add a new row/module when nothing existing fits.
 | `uuids` | Pure Python, Spark-free UUID generation for any UUID version. |
 | `uuids_sql` | SQL-string equivalents of `uuids`, for computing UUID columns server-side in Spark or Trino instead of round-tripping through a Python UDF. |
 | `spark_sql` | Spark SQL table-creation strings from caller-owned column definitions, rendered with SQLGlot without importing Spark or Arrow. |
+| `strings` | Generic Python string helpers, including parsing comma-separated values for entry points that accept either a CSV string or a pre-parsed list. |
 | `strings_sql` | SQL expressions that make string values satisfy the Overture schema's string constraints (e.g. `StrippedString`), computed in-query instead of through a Python UDF. |
 | `versioning` | Deriving a consistent dated version string for sources that don't publish explicit version metadata. |
 | `sprint` | Sprint calendar date math (sprints run Sunday to Saturday). Standard library only. |
