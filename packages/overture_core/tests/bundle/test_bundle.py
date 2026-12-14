@@ -203,6 +203,14 @@ class TestPaths:
         assert b.bucket == ""
         assert b.base_uri == "{{ params.root }}/feeds/run=r1"
 
+    def test_from_path_preserves_template_with_embedded_s3_scheme(self):
+        b = Bundle.from_path(
+            "{{ params.root | default('s3://bucket') }}/feeds",
+            partitions={"run": "r1"},
+        )
+        assert b.bucket == ""
+        assert b.base_uri == ("{{ params.root | default('s3://bucket') }}/feeds/run=r1")
+
     def test_version_and_run_setters(self):
         b = Bundle(bucket="bkt", root_path="r", partitions={"version": "", "run": ""})
         b.version = "1"
@@ -262,6 +270,20 @@ class TestSubclasses:
         assert b.bucket == ""
         assert b.base_uri == (
             "{{ params.root }}/feeds/provider=p/resource=r/version=1/run=r1"
+        )
+
+    def test_source_ingest_from_path_preserves_template_with_embedded_s3_scheme(self):
+        b = SourceIngestBundle.from_path(
+            "{{ params.root | default('s3://bucket') }}/feeds",
+            provider="p",
+            resource="r",
+            version="1",
+            run="r1",
+        )
+        assert b.bucket == ""
+        assert b.base_uri == (
+            "{{ params.root | default('s3://bucket') }}/feeds/"
+            "provider=p/resource=r/version=1/run=r1"
         )
 
     def test_source_ingest_from_path_keeps_namespace_and_root(self):

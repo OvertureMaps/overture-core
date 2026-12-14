@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import datetime
 import logging
+import re
 from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, ClassVar, Self, TypeVar
@@ -211,7 +212,7 @@ class Bundle:
         store : BundleStore | None
             Optional storage backend for the new bundle.
         """
-        if "://" not in base_path:
+        if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", base_path) is None:
             return cls._from_root("", base_path.strip("/"), partitions, store=store)
         bucket, root_path = parse_s3_uri(base_path)
         return cls._from_root(bucket, root_path.strip("/"), partitions, store=store)
