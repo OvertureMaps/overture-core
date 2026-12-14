@@ -223,7 +223,28 @@ def table_spec(name: str) -> TableSpec:
         raise ValueError(
             f"Unknown Iceberg table {name!r}; registered: {sorted(_registry())}"
         )
-    return spec
+    fields = tuple(_copy_field(field) for field in spec.fields)
+    return TableSpec(
+        name=spec.name,
+        catalog=spec.catalog,
+        database=spec.database,
+        table=spec.table,
+        dev_prefix=spec.dev_prefix,
+        fields=fields,
+        partition_by=tuple(spec.partition_by),
+        properties=tuple(spec.properties),
+    )
+
+
+def _copy_field(field: FieldSpec) -> FieldSpec:
+    copied: FieldSpec = {
+        "name": field["name"],
+        "type": field["type"],
+        "nullable": field["nullable"],
+    }
+    if "fields" in field:
+        copied["fields"] = tuple(_copy_field(nested) for nested in field["fields"])
+    return copied
 
 
 def table_ref(name: str, namespace: str = "", **params: str) -> TableRef:

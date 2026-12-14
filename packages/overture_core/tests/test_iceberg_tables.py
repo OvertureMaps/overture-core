@@ -141,6 +141,14 @@ class TestTableSpec:
         spec = TableSpec("t", "iceberg_catalog", "corpus_{theme}", "{kind}", "none")
         assert spec.placeholders == {"theme", "kind"}
 
+    def test_table_spec_returns_mutable_field_copy(self):
+        from overture_core.iceberg.tables import table_spec
+
+        first = table_spec("entity_violations")
+        first.fields[0]["name"] = "changed"
+        second = table_spec("entity_violations")
+        assert second.fields[0]["name"] == "dataset"
+
 
 def test_table_ref_value_object():
     ref = TableRef("s3tables_catalog", "db", "t")
