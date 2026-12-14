@@ -62,6 +62,31 @@ def test_fast_forward_table_spec_preserves_fields():
     assert spec.partition_by == ("violation_name",)
 
 
+def test_entity_violations_contract_matches_legacy_omf_schema():
+    spec = table_spec("entity_violations")
+    assert [
+        (field["name"], field["type"], field["nullable"]) for field in spec.fields
+    ] == [
+        ("dataset", "string", False),
+        ("violation_name", "string", False),
+        ("id", "string", False),
+        ("version", "string", True),
+        ("severity", "integer", False),
+        ("geometry", "binary", False),
+        ("context", "string", True),
+        ("counterpart", "struct", True),
+    ]
+    assert spec.fields[-1]["fields"] == (
+        {"name": "dataset", "type": "string", "nullable": True},
+        {"name": "id", "type": "string", "nullable": True},
+        {"name": "version", "type": "string", "nullable": True},
+    )
+    assert spec.partition_by == (
+        "violation_name",
+        "bucket(20, dataset)",
+    )
+
+
 def test_row_check_fails_unless():
     check = RowCheck.fails_unless(
         "must_pass",

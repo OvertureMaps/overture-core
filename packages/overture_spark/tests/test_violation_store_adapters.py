@@ -120,6 +120,22 @@ def test_create_fast_forward_table_preserves_ddl():
     assert "PARTITIONED BY (violation_name)" in ddl
 
 
+@needs_spark
+def test_ddl_required_columns_match_registry_schema():
+    from overture_spark.iceberg.schema import get_spark_schema
+    from overture_spark.iceberg.tables import _ddl_table, _ddl_type
+    from overture_core.iceberg.tables import table_spec
+
+    spec = table_spec("entity_violations")
+    columns, _, _ = _ddl_table(spec)
+    schema = get_spark_schema("entity_violations")
+    for field in spec.fields:
+        spark_field = schema[field["name"]]
+        if not field["nullable"]:
+            assert f"{field['name']} {_ddl_type(field)} NOT NULL" in columns
+            assert spark_field.nullable is False
+
+
 def get_merge_sql(spark):
     return next(
         c.args[0] for c in spark.sql.call_args_list if "MERGE INTO" in c.args[0]
