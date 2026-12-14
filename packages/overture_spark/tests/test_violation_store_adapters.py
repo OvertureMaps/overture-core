@@ -146,8 +146,6 @@ def test_entity_violations_update_job_owns_table_merge_and_metrics(monkeypatch):
     spark = MagicMock()
     violations = MagicMock()
     counts = MagicMock()
-    emitter = MagicMock()
-    factory = MagicMock(return_value=emitter)
     spark.read.parquet.return_value = violations
 
     create_table = MagicMock()
@@ -157,7 +155,7 @@ def test_entity_violations_update_job_owns_table_merge_and_metrics(monkeypatch):
     monkeypatch.setattr(update_module, "merge_violations", merge)
     monkeypatch.setattr(update_module, "violation_counts", count)
 
-    job = EntityViolationsUpdate(metric_emitter_factory=factory)
+    job = EntityViolationsUpdate()
     job.spark = spark
     job.result.params = {
         "input_path": "s3://bucket/violations",
@@ -181,10 +179,7 @@ def test_entity_violations_update_job_owns_table_merge_and_metrics(monkeypatch):
         skip_unchanged_updates=True,
     )
     count.assert_called_once_with(violations)
-    emitter.record_dataframe.assert_called_once_with(counts)
     assert job.violation_count_metrics is counts
-    assert factory.call_args.kwargs["stage"] == "stage"
-    assert factory.call_args.kwargs["snapshot"] == "snapshot"
 
 
 def test_create_iceberg_table_rejects_schema_less_spec():
