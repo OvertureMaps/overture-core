@@ -166,6 +166,10 @@ class TestMetadataArtifactIO:
         _Echo().generate({}, "s3://bucket")
         assert ("bucket", "echo.json") in s3_store
 
+    def test_literal_query_and_fragment_characters_in_bundle_uri(self, s3_store):
+        _Echo().generate({}, "s3://bucket/root/a?b/c#d")
+        assert ("bucket", "root/a?b/c#d/echo.json") in s3_store
+
     def test_read_missing_raises(self, s3_store):
         with pytest.raises(FileNotFoundError, match="s3://bucket/out/nope.json"):
             MetadataArtifact._read_json("s3://bucket/out", "nope.json")

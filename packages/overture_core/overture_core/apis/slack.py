@@ -95,11 +95,20 @@ def divider() -> Block:
 
 
 def button(text: str, url: str) -> Block:
-    """Link button; opens ``url`` without needing app interactivity."""
+    """Link button; opens ``url`` without needing app interactivity.
+
+    Raises ``ValueError`` instead of silently clipping an overlong URL:
+    a clipped URL can point to a different resource or lose signed query
+    parameters.
+    """
+    if len(url) > URL_MAX_CHARS:
+        raise ValueError(
+            f"Slack button URL exceeds the {URL_MAX_CHARS}-character limit"
+        )
     return {
         "type": "button",
         "text": plain_text(text, BUTTON_TEXT_MAX_CHARS),
-        "url": clip(url, URL_MAX_CHARS),
+        "url": url,
     }
 
 
