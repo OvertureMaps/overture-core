@@ -50,10 +50,16 @@ class TestResolve:
     def test_output_keyed_by_version_partitions(self) -> None:
         diff = _resolve()
         assert (
+            diff.lineage_uri == "s3://scratch/bundle_diffs/theme_stage/theme=buildings"
+        )
+        assert diff.output_uri == f"{diff.lineage_uri}/run=B"
+
+    def test_source_bucket_can_be_added_to_lineage(self) -> None:
+        diff = _resolve(include_source_bucket=True)
+        assert (
             diff.lineage_uri
             == "s3://scratch/bundle_diffs/theme_stage/bucket=prod/theme=buildings"
         )
-        assert diff.output_uri == f"{diff.lineage_uri}/run=B"
 
     def test_purpose_and_model_split_lineage_identity(self) -> None:
         scratch_a = _resolve(
@@ -83,10 +89,12 @@ class TestResolve:
         prod = _resolve(
             new_bundle_uri="s3://prod/theme_stage/theme=buildings/run=B",
             prev_bundle_uri="s3://prod/theme_stage/theme=buildings/run=A",
+            include_source_bucket=True,
         )
         dev = _resolve(
             new_bundle_uri="s3://dev/theme_stage/theme=buildings/run=B",
             prev_bundle_uri="s3://dev/theme_stage/theme=buildings/run=A",
+            include_source_bucket=True,
         )
         assert prod.lineage_uri != dev.lineage_uri
         assert "bucket=prod" in prod.lineage_uri
@@ -269,7 +277,7 @@ class TestPublishReportToBundle:
         kwargs = client.copy_object.call_args.kwargs
         assert kwargs["CopySource"] == {
             "Bucket": "scratch",
-            "Key": "bundle_diffs/theme_stage/bucket=prod/theme=buildings/run=B/report.md",
+            "Key": "bundle_diffs/theme_stage/theme=buildings/run=B/report.md",
         }
         assert kwargs["Bucket"] == "prod"
         assert (
