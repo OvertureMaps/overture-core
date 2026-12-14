@@ -99,7 +99,6 @@ def separate_passing_and_failing_rows(
         raise ValueError("at least one RowCheck is required")
     previous_hit = _find_hit_column(df)
     previous_metadata = _find_original_metadata_columns(df)
-    previous_metadata = _find_original_metadata_columns(df)
     if previous_metadata is not None:
         previous_violation_name, previous_severity, previous_context = previous_metadata
         df = (
@@ -140,7 +139,7 @@ def separate_passing_and_failing_rows(
         df = df.drop(*drop_columns)
     for check in checks:
         _require_valid_check(df, check)
-    hit, *flags, context_column = _unused_column_names(df, _HIT, len(checks) + 2)
+    hit, *flags = _unused_column_names(df, _HIT, len(checks) + 1)
     flagged = df.select("*", *[_fails(c).alias(f) for c, f in zip(checks, flags)])
     original_violation_name = (
         F.col("violation_name")
@@ -172,14 +171,13 @@ def separate_passing_and_failing_rows(
     failing = (
         flagged.withColumn(hit, F.explode(hits))
         .where(F.col(f"{hit}.fails"))
-        .withColumn(context_column, _context(checks, F.col(f"{hit}.index")))
         .withColumn("violation_name", F.col(f"{hit}.violation_name"))
         .withColumn("severity", F.col(f"{hit}.severity"))
-        .withColumn("context", F.col(context_column))
+        .withColumn("context", F.col(f"{hit}.context"))
         .withColumn(original_violation_name_column, original_violation_name)
         .withColumn(original_severity_column, original_severity)
         .withColumn(original_context_column, original_context)
-        .drop(*flags, context_column)
+        .drop(*flags)
     )
     any_fails = " OR ".join(f"COALESCE({c.fails_when}, false)" for c in checks)
     return df.where(f"NOT ({any_fails})"), failing
@@ -217,20 +215,16 @@ def _hit(
         F.lit(index).alias("index"),
         F.lit(check.name).alias("violation_name"),
         F.lit(check.severity).alias("severity"),
-        F.to_json(F.expr(check.context)).alias("context"),
+        F.when(
+            fails,
+            F.to_json(F.expr(check.context)),
+        )
+        .otherwise(F.lit(None).cast("string"))
+        .alias("context"),
         original_violation_name.alias("original_violation_name"),
         original_severity.alias("original_severity"),
         original_context.alias("original_context"),
     )
-
-
-def _context(checks: Sequence[RowCheck], index: "Column") -> "Column":
-    import pyspark.sql.functions as F
-
-    context = F.when(index == 0, F.to_json(F.expr(checks[0].context)))
-    for i, check in enumerate(checks[1:], start=1):
-        context = context.when(index == i, F.to_json(F.expr(check.context)))
-    return context
 
 
 def _unused_column_names(df: "DataFrame", prefix: str, count: int) -> list[str]:

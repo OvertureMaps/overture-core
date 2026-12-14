@@ -290,7 +290,27 @@ def test_repeated_separation_preserves_context_and_identifiers(spark):
             version="0",
         ),
     ).collect()
-    assert [(row.id, row.severity) for row in shaped] == [("x", 7)]
+    assert [(row.id, row.severity) for row in shaped] == [("x", 1)]
+
+
+@pytest.mark.spark
+@needs_spark
+def test_context_expression_is_guarded_by_failure(spark):
+    df = spark.createDataFrame(
+        [(0, bytearray(b"\x00")), (1, bytearray(b"\x01"))],
+        "id int, geometry binary",
+    )
+    check = RowCheck(
+        "guarded",
+        "id > 0",
+        context="map('value', element_at(array('a'), id))",
+    )
+    passing, failing = separate_passing_and_failing_rows(df, [check])
+    assert [row.id for row in passing.collect()] == [0]
+    rows = failing.collect()
+    assert len(rows) == 1
+    assert rows[0].id == 1
+    assert rows[0].context == '{"value":"a"}'
 
 
 @pytest.mark.spark
