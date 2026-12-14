@@ -97,6 +97,23 @@ def separate_passing_and_failing_rows(
 
     if not checks:
         raise ValueError("at least one RowCheck is required")
+    previous_hit = _find_hit_column(df)
+    if previous_hit is not None:
+        df = (
+            df.withColumn(
+                "violation_name",
+                F.col(f"{previous_hit}.original_violation_name"),
+            )
+            .withColumn(
+                "severity",
+                F.col(f"{previous_hit}.original_severity"),
+            )
+            .withColumn(
+                "context",
+                F.col(f"{previous_hit}.original_context"),
+            )
+            .drop(previous_hit)
+        )
     for check in checks:
         _require_valid_check(df, check)
     hit, *flags, context_column = _unused_column_names(df, _HIT, len(checks) + 2)
@@ -107,6 +124,7 @@ def separate_passing_and_failing_rows(
         else F.lit(None).cast("string")
     )
     original_severity = F.col("severity") if "severity" in df.columns else F.lit(None)
+    original_context = F.col("context") if "context" in df.columns else F.lit(None)
     hits = F.array(
         *[
             _hit(
@@ -115,6 +133,7 @@ def separate_passing_and_failing_rows(
                 F.col(f),
                 original_violation_name,
                 original_severity,
+                original_context,
             )
             for i, (c, f) in enumerate(zip(checks, flags))
         ]
@@ -155,6 +174,7 @@ def _hit(
     fails: "Column",
     original_violation_name: "Column",
     original_severity: "Column",
+    original_context: "Column",
 ) -> "Column":
     import pyspark.sql.functions as F
 
@@ -163,8 +183,10 @@ def _hit(
         F.lit(index).alias("index"),
         F.lit(check.name).alias("violation_name"),
         F.lit(check.severity).alias("severity"),
+        F.to_json(F.expr(check.context)).alias("context"),
         original_violation_name.alias("original_violation_name"),
         original_severity.alias("original_severity"),
+        original_context.alias("original_context"),
     )
 
 
@@ -182,6 +204,29 @@ def _unused_column_names(df: "DataFrame", prefix: str, count: int) -> list[str]:
     while any(f"{prefix}_{i}".lower() in taken for i in range(count)):
         prefix = f"_{prefix}"
     return [f"{prefix}_{i}" for i in range(count)]
+
+
+def _find_hit_column(df: "DataFrame") -> str | None:
+    """Find the metadata struct allocated by the prior row-separation call."""
+    from pyspark.sql.types import StructType
+
+    required_fields = {
+        "fails",
+        "index",
+        "violation_name",
+        "severity",
+        "context",
+        "original_violation_name",
+        "original_severity",
+        "original_context",
+    }
+    for field in df.schema.fields:
+        if isinstance(field.dataType, StructType):
+            if required_fields <= {nested.name for nested in field.dataType.fields}:
+                name = field.name
+                if isinstance(name, str):
+                    return name
+    return None
 
 
 def write_violation_partitions(
@@ -340,30 +385,23 @@ def _shape_as_violation_rows(
 ) -> "DataFrame":
     """Shape failing rows into the entity violations schema."""
     import pyspark.sql.functions as F
-    from pyspark.sql.types import StructType
 
-    hit_column = None
-    required_hit_fields = {
-        "fails",
-        "index",
-        "violation_name",
-        "severity",
-        "original_violation_name",
-        "original_severity",
-    }
-    for field in failing.schema.fields:
-        if isinstance(field.dataType, StructType):
-            if required_hit_fields <= {nested.name for nested in field.dataType.fields}:
-                hit_column = field.name
-                break
+    hit_column = _find_hit_column(failing)
     identifier_input = failing
     if hit_column is not None:
-        identifier_input = failing.withColumn(
-            "violation_name",
-            F.col(f"{hit_column}.original_violation_name"),
-        ).withColumn(
-            "severity",
-            F.col(f"{hit_column}.original_severity"),
+        identifier_input = (
+            failing.withColumn(
+                "violation_name",
+                F.col(f"{hit_column}.original_violation_name"),
+            )
+            .withColumn(
+                "severity",
+                F.col(f"{hit_column}.original_severity"),
+            )
+            .withColumn(
+                "context",
+                F.col(f"{hit_column}.original_context"),
+            )
         )
 
     counterpart_type = get_spark_schema("entity_violations")["counterpart"].dataType
@@ -395,6 +433,9 @@ def _shape_as_violation_rows(
     check_severity = (
         F.col(f"{hit_column}.severity") if hit_column is not None else F.col("severity")
     )
+    check_context = (
+        F.col(f"{hit_column}.context") if hit_column is not None else F.col("context")
+    )
     from pyspark.sql.utils import AnalysisException, ParseException
 
     try:
@@ -408,7 +449,7 @@ def _shape_as_violation_rows(
                 F.expr(violating_entity.geometry).cast("binary"),
                 F.lit(b"").cast("binary"),
             ).alias("geometry"),
-            F.col("context").cast("string").alias("context"),
+            check_context.cast("string").alias("context"),
             counterpart.cast(counterpart_type).alias("counterpart"),
         )
     except (AnalysisException, ParseException) as e:

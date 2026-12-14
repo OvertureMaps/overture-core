@@ -257,10 +257,48 @@ def test_row_separation_supports_multiple_checks_and_scratch_collision(spark):
 
 @pytest.mark.spark
 @needs_spark
+def test_repeated_separation_preserves_context_and_identifiers(spark):
+    df = spark.createDataFrame(
+        [(1, 7, "old", {"entity_id": "x"})],
+        "id int, severity int, violation_name string, context struct<entity_id:string>",
+    )
+    _, first = separate_passing_and_failing_rows(
+        df,
+        [RowCheck("first", "id = 1")],
+    )
+    _, second = separate_passing_and_failing_rows(
+        first,
+        [
+            RowCheck(
+                "second",
+                "context.entity_id = 'x'",
+                context="context",
+            )
+        ],
+    )
+    rows = {row.id: row for row in second.collect()}
+    assert rows[1].violation_name == "second"
+    assert rows[1].context == '{"entity_id":"x"}'
+
+    import overture_spark.entity_violations.row_check as row_check_module
+
+    shaped = row_check_module._shape_as_violation_rows(
+        second,
+        ViolatingEntityIdentifier(
+            dataset="'d'",
+            id="context.entity_id",
+            version="0",
+        ),
+    ).collect()
+    assert [(row.id, row.severity) for row in shaped] == [("x", 7)]
+
+
+@pytest.mark.spark
+@needs_spark
 def test_scratch_hit_collision_survives_partition_writing(spark, tmp_path):
     df = spark.createDataFrame(
-        [(1, "input"), (2, "other")],
-        "id int, __row_check_hit_0 string",
+        [(1, "input", bytearray(b"\x01")), (2, "other", bytearray(b"\x02"))],
+        "id int, __row_check_hit_0 string, geometry binary",
     )
     check = RowCheck("c", "id = 1")
     entity = ViolatingEntityIdentifier(
