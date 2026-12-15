@@ -432,6 +432,104 @@ def test_violation_counts_one_row_per_merge_key(spark):
     ] == [(VIOLATION_COUNT_METRIC, 1.0, "d", "bad_thing")]
 
 
+def _count_tuples(spark, path):
+    rows = violation_counts(spark.read.parquet(path)).collect()
+    return sorted((r.primary_partition, r.sub_partition, r.value) for r in rows)
+
+
+@pytest.fixture
+def failing_rows(spark):
+    return spark.createDataFrame(
+        [
+            ("A", "1", "v1", bytearray(b"\x00"), "bad_thing", 1, None),
+            ("A", "2", "v1", bytearray(b"\x00"), "bad_thing", 1, None),
+            ("B", "3", "v1", bytearray(b"\x00"), "bad_thing", 1, None),
+            ("A", "4", "v1", bytearray(b"\x00"), "other_thing", 2, None),
+        ],
+        "dataset string, id string, version string, geometry binary, "
+        "violation_name string, severity int, context string",
+    )
+
+
+_COUNT_ENTITY = ViolatingEntityIdentifier(
+    dataset="dataset",
+    id="id",
+    version="version",
+)
+
+
+@pytest.mark.spark
+@needs_spark
+def test_violation_counts_by_dataset_and_violation_name(spark, failing_rows, tmp_path):
+    path = str(tmp_path)
+    write_violation_partitions(
+        failing_rows, ["bad_thing", "other_thing"], path, _COUNT_ENTITY
+    )
+
+    assert _count_tuples(spark, path) == [
+        ("A", "bad_thing", 2.0),
+        ("A", "other_thing", 1.0),
+        ("B", "bad_thing", 1.0),
+    ]
+
+
+@pytest.mark.spark
+@needs_spark
+def test_violation_counts_zero_for_check_without_failures(
+    spark, failing_rows, tmp_path
+):
+    path = str(tmp_path)
+    write_violation_partitions(
+        failing_rows, ["bad_thing", "never_fails"], path, _COUNT_ENTITY
+    )
+
+    assert ("", "never_fails", 0.0) in _count_tuples(spark, path)
+
+
+@pytest.mark.spark
+@needs_spark
+def test_violation_counts_unpartitioned_bundle_by_column(spark, failing_rows, tmp_path):
+    import pyspark.sql.functions as F
+
+    from overture_spark.iceberg.schema import get_spark_schema
+
+    path = str(tmp_path / "invalid")
+    counterpart_type = get_spark_schema("entity_violations")["counterpart"].dataType
+    failing_rows.withColumn(
+        "counterpart", F.lit(None).cast(counterpart_type)
+    ).write.parquet(path)
+
+    assert _count_tuples(spark, path) == [
+        ("A", "bad_thing", 2.0),
+        ("A", "other_thing", 1.0),
+        ("B", "bad_thing", 1.0),
+    ]
+
+
+@pytest.mark.spark
+@needs_spark
+def test_violation_counts_repeated_row_counts_once(spark, failing_rows, tmp_path):
+    path = str(tmp_path)
+    repeated = failing_rows.union(failing_rows.where("id = '1'"))
+    write_violation_partitions(repeated, ["bad_thing"], path, _COUNT_ENTITY)
+
+    assert ("A", "bad_thing", 2.0) in _count_tuples(spark, path)
+
+
+@pytest.mark.spark
+@needs_spark
+def test_violation_counts_rows_are_violation_count_metrics(
+    spark, failing_rows, tmp_path
+):
+    path = str(tmp_path)
+    write_violation_partitions(failing_rows, ["bad_thing"], path, _COUNT_ENTITY)
+
+    metric_ids = {
+        r.metric_id for r in violation_counts(spark.read.parquet(path)).collect()
+    }
+    assert metric_ids == {VIOLATION_COUNT_METRIC}
+
+
 def test_invalid_geometry_check_is_spark_bound():
     check = invalid_geometry_check(
         "invalid",
