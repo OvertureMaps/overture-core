@@ -224,16 +224,6 @@ def test_entity_violations_update_job_owns_table_merge_and_metrics(monkeypatch):
 def test_create_iceberg_table_rejects_schema_less_spec():
     spark = make_spark()
     with pytest.raises(ValueError, match="no fields registered"):
-        create_iceberg_table(
-            spark,
-            "catalog.embeddings.embeddings",
-            "embeddings",
-        )
-
-
-def test_create_iceberg_table_rejects_schema_less_spec():
-    spark = make_spark()
-    with pytest.raises(ValueError, match="no fields registered"):
         create_iceberg_table(spark, "catalog.db.embeddings", "embeddings")
 
 
@@ -1058,15 +1048,6 @@ def test_spark_feature_schema_matches_contract():
         "context",
         "counterpart",
     ]
-
-
-@pytest.mark.spark
-@needs_spark
-def test_schema_less_registered_table_is_rejected():
-    from overture_spark.iceberg.schema import get_spark_schema
-
-    with pytest.raises(ValueError, match="no fields registered"):
-        get_spark_schema("embeddings")
 
 
 @pytest.mark.spark

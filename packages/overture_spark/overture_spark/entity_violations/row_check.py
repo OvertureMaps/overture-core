@@ -63,6 +63,10 @@ def report_and_drop_failing_rows(
 ) -> "DataFrame":
     """Write every check failure and return the rows that pass every check.
 
+    The returned DataFrame is lazy and reads the persisted check flags that the
+    written violations came from. Call ``unpersist_row_check_cache`` on it after
+    its last action to release that cache.
+
     Args:
         df: Rows to validate.
         checks: Row checks to apply.
@@ -130,6 +134,11 @@ def separate_passing_and_failing_rows(
     df: "DataFrame", checks: Sequence[RowCheck]
 ) -> tuple["DataFrame", "DataFrame"]:
     """Return passing rows and one failing row per failed check.
+
+    Both outputs are lazy and share one persisted cache of the check flags, so
+    each row gets one result even for nondeterministic predicates. Call
+    ``unpersist_row_check_cache`` on either output after its last action to
+    release the cache.
 
     Args:
         df: Rows to validate.
