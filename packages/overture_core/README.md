@@ -45,6 +45,7 @@ covers it; only add a new row/module when nothing existing fits.
 | `uuids` | Pure Python, Spark-free UUID generation for any UUID version. |
 | `uuids_sql` | SQL-string equivalents of `uuids`, for computing UUID columns server-side in Spark or Trino instead of round-tripping through a Python UDF. |
 | `spark_sql` | Spark SQL table-creation strings from caller-owned column definitions, rendered with SQLGlot without importing Spark or Arrow. |
+| `strings` | Generic Python string helpers, including parsing comma-separated values for entry points that accept either a CSV string or a pre-parsed list. |
 | `strings_sql` | SQL expressions that make string values satisfy the Overture schema's string constraints (e.g. `StrippedString`), computed in-query instead of through a Python UDF. |
 | `versioning` | Deriving a consistent dated version string for sources that don't publish explicit version metadata. |
 | `sprint` | Sprint calendar date math (sprints run Sunday to Saturday). Standard library only. |
@@ -62,6 +63,12 @@ covers it; only add a new row/module when nothing existing fits.
 | `docs` | Automating docs-repo updates for a release, via a GitHub App. |
 | `artifacts` | The base for files derived from a bundle's `metadata.json`, and a registry that other packages add their artifacts to. This package registers none. |
 | `bundle` | The lifecycle and S3 layout for pipeline-managed bundles: data, metadata and a `success` marker under Hive-style partitions, plus the tooling around them (status, registry, retention, diffs, freshness, publication records). Storage is a pluggable `BundleStore`. The caller supplies bucket/namespace choices, the metadata writer, and any provenance. |
+
+## Iceberg table ownership
+
+`overture_core.iceberg.tables.toml` is the source of truth for durable Iceberg table metadata. It owns logical table names, catalog and namespace resolution, field names and types, nullability, nested fields, partitioning, and table properties. `overture_core.iceberg.tables` parses and validates that metadata without importing PySpark or an execution engine.
+
+Durable table entries are the registered consumers of this metadata. The registry grows with tables used by core pipeline processes, and domain packages consume those entries instead of duplicating names or schemas. The Violation Store retains only entity-violation row contracts and generic row-check behavior in `overture_core.entity_violations`; Spark-specific schema, DDL, MERGE, and execution behavior belongs in `overture_spark`.
 
 ## Jobs
 

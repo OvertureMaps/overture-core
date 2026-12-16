@@ -22,7 +22,7 @@ dependencies = [
     # overture_spark.test_area takes the test_area contract from
     # overture_core.test_area, which 1.15.0 is the first release to ship. The
     # extra brings shapely, which checks that a WKT area is a valid polygon.
-    "overture-core[test-area]>=1.15.0",
+    "overture-core[test-area]>=3.1.0",
 ]
 
 [project.urls]
@@ -54,7 +54,7 @@ s3 = [
 # need inflate64 from overture-core's `compression` extra.
 zip = [
     "overture-spark[s3]",
-    "overture-core[compression]>=1.16.0",
+    "overture-core[compression]>=3.1.0",
 ]
 dev = [
     "pytest>=9.1.1",
@@ -66,8 +66,8 @@ dev = [
 requires = ["setuptools>=77.0.3", "setuptools_scm>=8.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools]
-packages = ["overture_spark"]
+[tool.setuptools.packages.find]
+include = ["overture_spark*"]
 
 [tool.setuptools.package-data]
 "overture_spark" = ["py.typed"]

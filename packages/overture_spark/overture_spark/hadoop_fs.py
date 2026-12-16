@@ -45,6 +45,20 @@ def to_s3a(uri: str) -> str:
     return uri
 
 
+def normalize_s3_uri(uri: str) -> str:
+    """Normalize an S3 URI to the S3A scheme used by Spark Hadoop.
+
+    Args:
+        uri: Local or Hadoop-qualified URI.
+
+    Returns:
+        The URI unchanged, or converted from ``s3://`` to ``s3a://``.
+    """
+    if uri.startswith("s3://"):
+        return "s3a://" + uri[len("s3://") :]
+    return uri
+
+
 def _jvm(spark: SparkSession) -> Any:
     return cast("Any", spark._jvm)
 

@@ -320,3 +320,28 @@ class HadoopAwsInstaller:
                 if file.startswith("hadoop-client-api-"):
                     return os.path.splitext(file)[0].replace("hadoop-client-api-", "")
         return None
+
+
+from overture_spark.entity_violations import (  # noqa: E402
+    EntityViolationsUpdate as EntityViolationsUpdate,
+    FIRST_SOURCE_RECORD_ID_CONTEXT as FIRST_SOURCE_RECORD_ID_CONTEXT,
+    VIOLATION_COUNT_METRIC as VIOLATION_COUNT_METRIC,
+    identify_by_first_source as identify_by_first_source,
+    invalid_geometry_check as invalid_geometry_check,
+    merge_violations as merge_violations,
+    one_row_per_key_sql as one_row_per_key_sql,
+    RowCheck as RowCheck,
+    ViolatingEntityIdentifier as ViolatingEntityIdentifier,
+    report_and_drop_failing_rows as report_and_drop_failing_rows,
+    report_failing_rows as report_failing_rows,
+    separate_passing_and_failing_rows as separate_passing_and_failing_rows,
+    violation_counts as violation_counts,
+    unpersist_row_check_cache as unpersist_row_check_cache,
+    write_violation_partitions as write_violation_partitions,
+)
+from overture_spark.iceberg import (  # noqa: E402
+    create_iceberg_table as create_iceberg_table,
+    get_spark_schema as get_spark_schema,
+    maintain_iceberg_table as maintain_iceberg_table,
+    verify_namespace_exists as verify_namespace_exists,
+)

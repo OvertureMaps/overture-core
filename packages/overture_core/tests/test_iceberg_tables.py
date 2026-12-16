@@ -141,6 +141,63 @@ class TestTableSpec:
         spec = TableSpec("t", "iceberg_catalog", "corpus_{theme}", "{kind}", "none")
         assert spec.placeholders == {"theme", "kind"}
 
+    def test_osm_history_spec_preserves_full_schema(self):
+        from overture_core.iceberg.tables import table_spec
+
+        spec = table_spec("osm_history")
+        assert tuple(field["name"] for field in spec.fields) == (
+            "id",
+            "type",
+            "version",
+            "visible",
+            "timestamp",
+            "changeset",
+            "uid",
+            "user",
+            "tags",
+            "lat",
+            "lon",
+            "refs",
+            "members",
+            "is_latest",
+            "is_last_visible",
+            "latest_ts",
+            "geometry",
+        )
+        assert spec.partition_by == ("type", "bucket(128, id)")
+        assert dict(spec.properties) == {
+            "vacuum_max_snapshot_age_seconds": "2592000",
+            "format": "parquet",
+            "write_compression": "zstd",
+            "write.distribution-mode": "hash",
+        }
+        tags = next(field for field in spec.fields if field["name"] == "tags")
+        assert (tags["key_type"], tags["value_type"]) == ("string", "string")
+        refs = next(field for field in spec.fields if field["name"] == "refs")
+        assert refs["element_type"] == "long"
+        members = next(field for field in spec.fields if field["name"] == "members")
+        assert tuple(field["name"] for field in members["fields"]) == (
+            "type",
+            "ref",
+            "role",
+        )
+
+    def test_table_spec_returns_mutable_field_copy(self):
+        from overture_core.iceberg.tables import table_spec
+
+        first = table_spec("entity_violations")
+        first.fields[0]["name"] = "changed"
+        second = table_spec("entity_violations")
+        assert second.fields[0]["name"] == "dataset"
+
+        first.fields[-1]["fields"][0]["name"] = "changed_nested"
+        third = table_spec("entity_violations")
+        assert third.fields[-1]["fields"][0]["name"] == "dataset"
+
+        first.fields[-1]["fields"][0]["name"] = "changed_nested"
+        third = table_spec("entity_violations")
+        assert third.fields[-1]["fields"][0]["name"] == "dataset"
+
 
 def test_table_ref_value_object():
     ref = TableRef("s3tables_catalog", "db", "t")
@@ -152,6 +209,38 @@ class TestParseRegistry:
     def test_parses_a_valid_entry(self):
         assert _parse_registry(_VALID_ENTRY)["t"] == TableSpec(
             "t", "s3tables_catalog", "db", "t", "none"
+        )
+
+    def test_parses_schema_metadata_without_table_specific_logic(self):
+        text = """
+[tables.future_table]
+catalog = "s3tables_catalog"
+database = "future"
+table = "items"
+dev_prefix = "table"
+fields = [
+    { name = "id", type = "string", nullable = false },
+    { name = "payload", type = "struct", nullable = true, fields = [
+        { name = "count", type = "integer", nullable = true },
+    ] },
+]
+partition_by = ["bucket(16, id)"]
+properties = { format = "parquet", write_compression = "zstd" }
+"""
+        spec = _parse_registry(text)["future_table"]
+        assert spec.fields == (
+            {"name": "id", "type": "string", "nullable": False},
+            {
+                "name": "payload",
+                "type": "struct",
+                "nullable": True,
+                "fields": ({"name": "count", "type": "integer", "nullable": True},),
+            },
+        )
+        assert spec.partition_by == ("bucket(16, id)",)
+        assert spec.properties == (
+            ("format", "parquet"),
+            ("write_compression", "zstd"),
         )
 
     @pytest.mark.parametrize(

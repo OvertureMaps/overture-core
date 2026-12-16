@@ -36,6 +36,31 @@ catalog = "s3tables_catalog"
 database = "osm"
 table = "planet_history"
 dev_prefix = "table"
+fields = [
+    { name = "id", type = "long", nullable = true },
+    { name = "type", type = "string", nullable = true },
+    { name = "version", type = "integer", nullable = true },
+    { name = "visible", type = "boolean", nullable = true },
+    { name = "timestamp", type = "timestamp", nullable = true },
+    { name = "changeset", type = "long", nullable = true },
+    { name = "uid", type = "long", nullable = true },
+    { name = "user", type = "string", nullable = true },
+    { name = "tags", type = "map", nullable = true, key_type = "string", value_type = "string" },
+    { name = "lat", type = "double", nullable = true },
+    { name = "lon", type = "double", nullable = true },
+    { name = "refs", type = "array", nullable = true, element_type = "long" },
+    { name = "members", type = "array", nullable = true, element_type = "struct", fields = [
+        { name = "type", type = "string", nullable = true },
+        { name = "ref", type = "long", nullable = true },
+        { name = "role", type = "string", nullable = true },
+    ] },
+    { name = "is_latest", type = "boolean", nullable = true },
+    { name = "is_last_visible", type = "boolean", nullable = true },
+    { name = "latest_ts", type = "timestamp", nullable = true },
+    { name = "geometry", type = "binary", nullable = true },
+]
+partition_by = ["type", "bucket(128, id)"]
+properties = { vacuum_max_snapshot_age_seconds = "2592000", format = "parquet", write_compression = "zstd", "write.distribution-mode" = "hash" }
 
 [tables.takedowns]
 catalog = "s3tables_catalog"
@@ -48,12 +73,39 @@ catalog = "s3tables_catalog"
 database = "violations"
 table = "entity_violations"
 dev_prefix = "table"
+fields = [
+    { name = "dataset", type = "string", nullable = false },
+    { name = "violation_name", type = "string", nullable = false },
+    { name = "id", type = "string", nullable = false },
+    { name = "version", type = "string", nullable = true },
+    { name = "severity", type = "integer", nullable = false },
+    { name = "geometry", type = "binary", nullable = false },
+    { name = "context", type = "string", nullable = true },
+    { name = "counterpart", type = "struct", nullable = true, fields = [
+        { name = "dataset", type = "string", nullable = true },
+        { name = "id", type = "string", nullable = true },
+        { name = "version", type = "string", nullable = true },
+    ] },
+]
+partition_by = ["violation_name", "bucket(20, dataset)"]
+properties = { vacuum_max_snapshot_age_seconds = "2592000", format = "parquet", write_compression = "zstd" }
 
 [tables.entity_fast_forward]
 catalog = "s3tables_catalog"
 database = "violations"
 table = "entity_fast_forward"
 dev_prefix = "table"
+fields = [
+    { name = "dataset", type = "string", nullable = true },
+    { name = "violation_name", type = "string", nullable = true },
+    { name = "id", type = "string", nullable = true },
+    { name = "version", type = "string", nullable = true },
+    { name = "status", type = "string", nullable = true },
+    { name = "created_by", type = "string", nullable = true },
+    { name = "created_date", type = "string", nullable = true },
+]
+partition_by = ["violation_name"]
+properties = { vacuum_max_snapshot_age_seconds = "2592000", format = "parquet", write_compression = "zstd" }
 
 [tables.geocode_cache]
 catalog = "s3tables_catalog"
