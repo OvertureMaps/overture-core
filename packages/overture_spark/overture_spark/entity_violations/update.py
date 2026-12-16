@@ -23,8 +23,6 @@ class EntityViolationsUpdate(SparkSedonaJob):
     def execute_job(self) -> None:
         """Create the table, merge violations, and record ViolationCount metrics."""
         spark = self.spark
-        if spark is None:
-            raise RuntimeError("Spark session is not initialized")
 
         input_path = self.get_param("input_path")
         entity_violations_table = self.get_param("entity_violations_table")
