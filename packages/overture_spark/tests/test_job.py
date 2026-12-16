@@ -1,9 +1,12 @@
 import unittest
-from typing import cast, Any
-from unittest.mock import Mock
+from typing import TYPE_CHECKING, Any, cast
+from unittest.mock import Mock, patch
 
 import pytest
 from typing_extensions import override
+
+if TYPE_CHECKING:
+    from pyspark.sql import SparkSession
 
 from overture_spark.job import (
     JobResult,
@@ -29,7 +32,6 @@ class TestInvalidJob(unittest.TestCase):
         class JobTest(SparkSedonaJob):
             @override
             def execute_job(self):
-                assert self.spark is not None
                 self.spark.sql("SELECT ST_NotExistingSedonaFunction(1, 1)").show()
 
         result = JobTest().run()
@@ -48,7 +50,6 @@ class TestRealSedonaJob(unittest.TestCase):
         class JobTest(SparkSedonaJob):
             @override
             def execute_job(self):
-                assert self.spark is not None
                 self.spark.sql("SELECT ST_Point(1, 2)").show()
 
         result = JobTest().run()
@@ -73,7 +74,6 @@ class TestRealSedonaJob(unittest.TestCase):
                 ]
 
                 columns = ["id", "geometry"]
-                assert self.spark is not None
                 df = self.spark.createDataFrame(data, columns)
                 df.show()
 
@@ -97,6 +97,56 @@ class JobBaseMockSpark(SparkSedonaJob):
     def __init__(self):
         SparkSedonaJob.__init__(self)
         self.spark = Mock()
+
+
+class TestSparkSessionGuard(unittest.TestCase):
+    class JobTest(SparkSedonaJob):
+        @override
+        def execute_job(self):
+            pass
+
+    def testSparkPropertyRaisesBeforeInitialization(self):
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "Spark session is not initialized",
+        ):
+            _ = self.JobTest().spark
+
+    def testSparkPropertySetterStoresAndClearsSession(self):
+        job = self.JobTest()
+        session = cast("SparkSession", Mock())
+
+        job.spark = session
+        self.assertIs(job.spark, session)
+
+        job.spark = None
+        with self.assertRaises(RuntimeError):
+            _ = job.spark
+
+    def testRunDoesNotInitializeAnInjectedSession(self):
+        job = self.JobTest()
+        job.spark = cast("SparkSession", Mock())
+
+        with patch.object(
+            job,
+            "init_spark_for_platform",
+            side_effect=AssertionError("must not reinitialize"),
+        ):
+            result = job.run()
+
+        self.assertTrue(result.isSuccess)
+
+    def testRunCapturesInitializationFailureInJobResult(self):
+        with patch.object(
+            SparkSedonaJob,
+            "init_spark_for_platform",
+            side_effect=RuntimeError("spark init failed"),
+        ):
+            result = self.JobTest().run()
+
+        self.assertFalse(result.isSuccess)
+        assert isinstance(result.exception, RuntimeError)
+        self.assertEqual("spark init failed", str(result.exception))
 
 
 class TestJobParameters(unittest.TestCase):
@@ -441,7 +491,6 @@ class TestCheckOutputWritable(unittest.TestCase):
 
         job.check_output_writable("s3://bucket/prefix")
 
-        assert job.spark is not None
         jvm = cast("Any", job.spark._jvm)
         jvm.java.net.URI.assert_called_once_with("s3a://bucket/prefix")
         fs.mkdirs.assert_called_once()
@@ -456,7 +505,6 @@ class TestCheckOutputWritable(unittest.TestCase):
 
         job.check_output_writable("/tmp/prefix/s3://bucket/key")
 
-        assert job.spark is not None
         jvm = cast("Any", job.spark._jvm)
         jvm.java.net.URI.assert_called_once_with("/tmp/prefix/s3://bucket/key")
 

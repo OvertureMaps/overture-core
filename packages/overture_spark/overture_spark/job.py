@@ -106,10 +106,27 @@ class SparkSedonaJob(ABC):
 
     def __init__(self) -> None:
         self.spark_platform: SparkPlatform | None = None
-        self.spark: SparkSession | None = None
+        self._spark: SparkSession | None = None
         self.start: float = 0.0
         self.result: JobResult = self.get_result()
         self.sql: SQLContext | None = None
+
+    @property
+    def spark(self) -> "SparkSession":
+        """Return the initialized Spark session.
+
+        Raises:
+            RuntimeError: If initialization or session injection has not completed.
+        """
+        if self._spark is None:
+            raise RuntimeError(
+                "Spark session is not initialized; call init_spark_for_platform() first"
+            )
+        return self._spark
+
+    @spark.setter
+    def spark(self, value: SparkSession | None) -> None:
+        self._spark = value
 
     def init_spark_for_platform(
         self,
@@ -176,15 +193,12 @@ class SparkSedonaJob(ABC):
             RuntimeError: If the Spark session is not initialized.
             PermissionError: If the output directory or write probe cannot be created.
         """
-        if self.spark is None:
-            raise RuntimeError(
-                "Spark session is not initialized; call init_spark_for_platform() first"
-            )
+        spark = self.spark
         output_path = to_s3a(output_path)
         self.log(f"Checking output path is writable: {output_path}")
-        jvm = cast("Any", self.spark._jvm)
+        jvm = cast("Any", spark._jvm)
         uri = jvm.java.net.URI(output_path)
-        conf = cast("Any", self.spark._jsc).hadoopConfiguration()
+        conf = cast("Any", spark._jsc).hadoopConfiguration()
         fs = jvm.org.apache.hadoop.fs.FileSystem.get(uri, conf)
         dir_path = jvm.org.apache.hadoop.fs.Path(output_path.rstrip("/"))
         if not fs.exists(dir_path):
@@ -249,12 +263,12 @@ class SparkSedonaJob(ABC):
         """
 
     def run(self, params: dict[str, Any] | str = "{}") -> JobResult:
-        if not self.spark:
-            self.init_spark_for_platform()
-
         try:
-            self.log(f"Starting job {self.__class__.__name__}")
             self.start = time.time()
+            if self._spark is None:
+                self.init_spark_for_platform()
+
+            self.log(f"Starting job {self.__class__.__name__}")
 
             if isinstance(params, str):
                 try:
