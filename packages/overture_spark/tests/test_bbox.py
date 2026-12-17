@@ -46,6 +46,12 @@ GEOMETRIES = {
     # inward and the two smallest ones become zero.
     "subnormal": "LINESTRING (-1e-40 -1e-46, 1e-46 1e-40)",
     "exact_in_float32": "LINESTRING (-180 -1.5, 0 0.25)",
+    "exact_wgs84_limits": "LINESTRING (-180 -90, 180 90)",
+    # Within half a float32 ULP of +/-180 and +/-90: plain float32 cast rounds
+    # inward, so the relative 2^-23 nudge would overshoot WGS84 limits without clamping.
+    "near_wgs84_limits": ("LINESTRING (-179.999991 -89.999996, 179.999991 89.999996)"),
+    "out_of_wgs84_bounds": "LINESTRING (-180.5 -90.5, 180.5 90.5)",
+    "empty": "POINT EMPTY",
     "point": "POINT (-122.4194155 37.7749295)",
     "null": None,
 }
@@ -155,7 +161,7 @@ class TestBboxInSpark(unittest.TestCase):
 
     def test_bbox_contains_the_geometry_and_stays_tight(self):
         """Each bound is the nearest float32 on the outer side, or the next one."""
-        for name in GEOMETRIES.keys() - {"null"}:
+        for name in GEOMETRIES.keys() - {"null", "empty"}:
             bbox, exact = self.rows[name]["bbox"], self.rows[name]["exact"]
             for field in ("xmin", "ymin"):
                 with self.subTest(name=name, field=field):
@@ -167,6 +173,28 @@ class TestBboxInSpark(unittest.TestCase):
                     nearest = _nearest_float32_at_or_above(exact[field])
                     self.assertGreaterEqual(bbox[field], exact[field])
                     self.assertIn(bbox[field], (nearest, _next_float32_up(nearest)))
+
+    def test_in_bounds_geometries_are_clamped_to_wgs84_limits(self):
+        self.assertEqual(
+            self.rows["near_wgs84_limits"]["bbox"],
+            {"xmin": -180.0, "ymin": -90.0, "xmax": 180.0, "ymax": 90.0},
+        )
+        self.assertEqual(
+            self.rows["exact_wgs84_limits"]["bbox"],
+            {"xmin": -180.0, "ymin": -90.0, "xmax": 180.0, "ymax": 90.0},
+        )
+
+    def test_out_of_wgs84_bounds_geometry_still_contains_input(self):
+        bbox = self.rows["out_of_wgs84_bounds"]["bbox"]
+        exact = self.rows["out_of_wgs84_bounds"]["exact"]
+        self.assertLessEqual(bbox["xmin"], exact["xmin"])
+        self.assertLessEqual(bbox["ymin"], exact["ymin"])
+        self.assertGreaterEqual(bbox["xmax"], exact["xmax"])
+        self.assertGreaterEqual(bbox["ymax"], exact["ymax"])
+        self.assertLess(bbox["xmin"], -180.0)
+        self.assertLess(bbox["ymin"], -90.0)
+        self.assertGreater(bbox["xmax"], 180.0)
+        self.assertGreater(bbox["ymax"], 90.0)
 
     def test_fixtures_cover_every_rounding_branch(self):
         """Guards the fixtures: a plain cast moves each of these bounds inward."""
@@ -192,6 +220,7 @@ class TestBboxInSpark(unittest.TestCase):
 
     def test_null_geometry_gives_a_struct_of_nulls(self):
         self.assertEqual(self.rows["null"]["bbox"], dict.fromkeys(BBOX_FIELDS))
+        self.assertEqual(self.rows["empty"]["bbox"], dict.fromkeys(BBOX_FIELDS))
 
     def test_default_reads_the_wkb_geometry_column(self):
         self.assertEqual(
