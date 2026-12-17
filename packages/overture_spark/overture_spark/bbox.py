@@ -10,7 +10,9 @@ cast to float32 can land on the wrong side of the original value, which would
 leave the geometry slightly outside its own bbox, so a bound that moved the
 wrong way is nudged back past the original. Each bound is the nearest float32
 on the outer side of the geometry's bound, or the one after it, so the result
-always contains the geometry.
+always contains the geometry. When an input bound is within WGS84 limits
+(``[-180, 180]`` for longitude, ``[-90, 90]`` for latitude), the nudged result
+is clamped to those limits so rounding never pushes a valid bound out of range.
 
 The nudge is relative (one part in 2**23), which is too small to move a value
 below the smallest normal float32 (about 1.2e-38), where float32 values are a
@@ -38,12 +40,14 @@ _MIN_NORMAL = "1.1754943508222875E-38"
 _SUBNORMAL_GAP = "CAST(1.401298464324817E-45 AS FLOAT)"
 
 
-def _next_float_below_sql(value_sql: str) -> str:
+def _next_float_below_sql(value_sql: str, min_limit: float) -> str:
     """SQL for a float32 at or below the double ``value_sql``.
 
     It is the nearest float32 at or below the value, or the one before it.
+    When ``value_sql`` is at or above ``min_limit``, the result is clamped to
+    ``min_limit``.
     """
-    return (
+    expr = (
         f"(CASE WHEN CAST({value_sql} AS FLOAT) > {value_sql} "
         f"AND abs({value_sql}) < {_MIN_NORMAL} "
         f"THEN CAST({value_sql} AS FLOAT) - {_SUBNORMAL_GAP} "
@@ -53,14 +57,21 @@ def _next_float_below_sql(value_sql: str) -> str:
         f"THEN CAST({value_sql} * {_RND_TOWARDS_ZERO} AS FLOAT) "
         f"ELSE CAST({value_sql} AS FLOAT) END)"
     )
+    return (
+        f"(CASE WHEN {value_sql} >= {min_limit} "
+        f"THEN GREATEST({expr}, CAST({min_limit} AS FLOAT)) "
+        f"ELSE {expr} END)"
+    )
 
 
-def _next_float_above_sql(value_sql: str) -> str:
+def _next_float_above_sql(value_sql: str, max_limit: float) -> str:
     """SQL for a float32 at or above the double ``value_sql``.
 
     It is the nearest float32 at or above the value, or the one after it.
+    When ``value_sql`` is at or below ``max_limit``, the result is clamped to
+    ``max_limit``.
     """
-    return (
+    expr = (
         f"(CASE WHEN CAST({value_sql} AS FLOAT) < {value_sql} "
         f"AND abs({value_sql}) < {_MIN_NORMAL} "
         f"THEN CAST({value_sql} AS FLOAT) + {_SUBNORMAL_GAP} "
@@ -69,6 +80,11 @@ def _next_float_above_sql(value_sql: str) -> str:
         f"WHEN CAST({value_sql} AS FLOAT) < {value_sql} "
         f"THEN CAST({value_sql} * {_RND_AWAY_FROM_ZERO} AS FLOAT) "
         f"ELSE CAST({value_sql} AS FLOAT) END)"
+    )
+    return (
+        f"(CASE WHEN {value_sql} <= {max_limit} "
+        f"THEN LEAST({expr}, CAST({max_limit} AS FLOAT)) "
+        f"ELSE {expr} END)"
     )
 
 
@@ -80,10 +96,10 @@ def bbox_from_geometry_sql(geometry_expr: str = "ST_GeomFromWKB(geometry)") -> s
     docstring).
     """
     bounds = {
-        "xmin": _next_float_below_sql(f"ST_XMin({geometry_expr})"),
-        "ymin": _next_float_below_sql(f"ST_YMin({geometry_expr})"),
-        "xmax": _next_float_above_sql(f"ST_XMax({geometry_expr})"),
-        "ymax": _next_float_above_sql(f"ST_YMax({geometry_expr})"),
+        "xmin": _next_float_below_sql(f"ST_XMin({geometry_expr})", min_limit=-180.0),
+        "ymin": _next_float_below_sql(f"ST_YMin({geometry_expr})", min_limit=-90.0),
+        "xmax": _next_float_above_sql(f"ST_XMax({geometry_expr})", max_limit=180.0),
+        "ymax": _next_float_above_sql(f"ST_YMax({geometry_expr})", max_limit=90.0),
     }
     fields = ", ".join(f"'{name}', {bounds[name]}" for name in BBOX_FIELDS)
     return f"named_struct({fields})"
