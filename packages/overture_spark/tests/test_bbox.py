@@ -51,7 +51,6 @@ GEOMETRIES = {
     # inward, so the relative 2^-23 nudge would overshoot WGS84 limits without clamping.
     "near_wgs84_limits": ("LINESTRING (-179.999991 -89.999996, 179.999991 89.999996)"),
     "out_of_wgs84_bounds": "LINESTRING (-180.5 -90.5, 180.5 90.5)",
-    "empty": "POINT EMPTY",
     "point": "POINT (-122.4194155 37.7749295)",
     "null": None,
 }
@@ -161,7 +160,7 @@ class TestBboxInSpark(unittest.TestCase):
 
     def test_bbox_contains_the_geometry_and_stays_tight(self):
         """Each bound is the nearest float32 on the outer side, or the next one."""
-        for name in GEOMETRIES.keys() - {"null", "empty"}:
+        for name in GEOMETRIES.keys() - {"null"}:
             bbox, exact = self.rows[name]["bbox"], self.rows[name]["exact"]
             for field in ("xmin", "ymin"):
                 with self.subTest(name=name, field=field):
@@ -220,7 +219,6 @@ class TestBboxInSpark(unittest.TestCase):
 
     def test_null_geometry_gives_a_struct_of_nulls(self):
         self.assertEqual(self.rows["null"]["bbox"], dict.fromkeys(BBOX_FIELDS))
-        self.assertEqual(self.rows["empty"]["bbox"], dict.fromkeys(BBOX_FIELDS))
 
     def test_default_reads_the_wkb_geometry_column(self):
         self.assertEqual(

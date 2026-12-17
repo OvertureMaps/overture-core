@@ -40,12 +40,12 @@ _MIN_NORMAL = "1.1754943508222875E-38"
 _SUBNORMAL_GAP = "CAST(1.401298464324817E-45 AS FLOAT)"
 
 
-def _next_float_below_sql(value_sql: str, min_limit: float | None = None) -> str:
+def _next_float_below_sql(value_sql: str, min_limit: float) -> str:
     """SQL for a float32 at or below the double ``value_sql``.
 
     It is the nearest float32 at or below the value, or the one before it.
-    When ``min_limit`` is set and ``value_sql`` is at or above it, the
-    result is clamped to ``min_limit``.
+    When ``value_sql`` is at or above ``min_limit``, the result is clamped to
+    ``min_limit``.
     """
     expr = (
         f"(CASE WHEN CAST({value_sql} AS FLOAT) > {value_sql} "
@@ -57,8 +57,6 @@ def _next_float_below_sql(value_sql: str, min_limit: float | None = None) -> str
         f"THEN CAST({value_sql} * {_RND_TOWARDS_ZERO} AS FLOAT) "
         f"ELSE CAST({value_sql} AS FLOAT) END)"
     )
-    if min_limit is None:
-        return expr
     return (
         f"(CASE WHEN {value_sql} >= {min_limit} "
         f"THEN GREATEST({expr}, CAST({min_limit} AS FLOAT)) "
@@ -66,12 +64,12 @@ def _next_float_below_sql(value_sql: str, min_limit: float | None = None) -> str
     )
 
 
-def _next_float_above_sql(value_sql: str, max_limit: float | None = None) -> str:
+def _next_float_above_sql(value_sql: str, max_limit: float) -> str:
     """SQL for a float32 at or above the double ``value_sql``.
 
     It is the nearest float32 at or above the value, or the one after it.
-    When ``max_limit`` is set and ``value_sql`` is at or below it, the
-    result is clamped to ``max_limit``.
+    When ``value_sql`` is at or below ``max_limit``, the result is clamped to
+    ``max_limit``.
     """
     expr = (
         f"(CASE WHEN CAST({value_sql} AS FLOAT) < {value_sql} "
@@ -83,8 +81,6 @@ def _next_float_above_sql(value_sql: str, max_limit: float | None = None) -> str
         f"THEN CAST({value_sql} * {_RND_AWAY_FROM_ZERO} AS FLOAT) "
         f"ELSE CAST({value_sql} AS FLOAT) END)"
     )
-    if max_limit is None:
-        return expr
     return (
         f"(CASE WHEN {value_sql} <= {max_limit} "
         f"THEN LEAST({expr}, CAST({max_limit} AS FLOAT)) "
