@@ -113,6 +113,18 @@ database = "geocoder"
 table = "geocode_cache"
 dev_prefix = "none"
 
+[tables.geocode_cache_v2]
+catalog = "s3tables_catalog"
+database = "geocoder"
+table = "geocode_cache_v2"
+dev_prefix = "none"
+
+[tables.geocode_request]
+catalog = "s3tables_catalog"
+database = "geocoder"
+table = "requests"
+dev_prefix = "none"
+
 [tables.corpus]
 catalog = "iceberg_catalog"
 database = "corpus_{theme}"
