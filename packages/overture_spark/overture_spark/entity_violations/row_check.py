@@ -18,6 +18,7 @@ from overture_spark.iceberg.schema import get_spark_schema
 from overture_spark.hadoop_fs import delete_prefix, normalize_s3_uri
 
 if TYPE_CHECKING:
+    from pyspark import StorageLevel
     from pyspark.sql import Column, DataFrame, SparkSession
 
 logger = logging.getLogger(__name__)
@@ -60,23 +61,32 @@ def report_and_drop_failing_rows(
     checks: Sequence[RowCheck],
     path: str,
     violating_entity: ViolatingEntityIdentifier,
+    *,
+    storage_level: "StorageLevel | None" = None,
 ) -> "DataFrame":
     """Write every check failure and return the rows that pass every check.
 
-    The returned DataFrame is lazy and reads the persisted check flags that the
-    written violations came from. Call ``unpersist_row_check_cache`` on it after
-    its last action to release that cache.
+    The returned DataFrame is lazy, but writing violations eagerly evaluates
+    the input before this helper returns. By default, check flags are not
+    persisted. Pass ``storage_level`` to persist the check flags once across
+    the violation write and returned DataFrame (for example, when checks use
+    nondeterministic predicates), then call ``unpersist_row_check_cache`` on
+    the returned DataFrame after its last action to release that cache.
 
     Args:
         df: Rows to validate.
         checks: Row checks to apply.
         path: Violation partition output path.
         violating_entity: SQL expressions identifying violating entities.
+        storage_level: Optional Spark ``StorageLevel`` to persist the check
+            flags across both outputs. Defaults to ``None`` (no persistence).
 
     Returns:
         Rows that pass every check.
     """
-    passing, failing = separate_passing_and_failing_rows(df, checks)
+    passing, failing = separate_passing_and_failing_rows(
+        df, checks, storage_level=storage_level
+    )
     try:
         _overwrite_partitions(failing, [c.name for c in checks], path, violating_entity)
     except Exception:
@@ -93,6 +103,9 @@ def report_failing_rows(
 ) -> "DataFrame":
     """Write every check failure and return every input row.
 
+    Writing violations eagerly evaluates the input before this helper returns,
+    without persisting check flags.
+
     Args:
         df: Rows to validate.
         checks: Row checks to apply.
@@ -103,15 +116,15 @@ def report_failing_rows(
         The unchanged input DataFrame.
     """
     _, failing = separate_passing_and_failing_rows(df, checks)
-    try:
-        _overwrite_partitions(failing, [c.name for c in checks], path, violating_entity)
-    finally:
-        unpersist_row_check_cache(df, failing)
+    _overwrite_partitions(failing, [c.name for c in checks], path, violating_entity)
     return df
 
 
 def unpersist_row_check_cache(*dataframes: "DataFrame") -> None:
-    """Release the shared cache owned by row-separation outputs.
+    """Release any shared cache owned by row-separation outputs.
+
+    Safe to call when no cache is attached (a no-op when row separation ran
+    with the default ``storage_level=None``).
 
     Args:
         dataframes: Passing or failing outputs from row-separation calls.
@@ -131,18 +144,28 @@ def unpersist_row_check_cache(*dataframes: "DataFrame") -> None:
 
 
 def separate_passing_and_failing_rows(
-    df: "DataFrame", checks: Sequence[RowCheck]
+    df: "DataFrame",
+    checks: Sequence[RowCheck],
+    *,
+    storage_level: "StorageLevel | None" = None,
 ) -> tuple["DataFrame", "DataFrame"]:
     """Return passing rows and one failing row per failed check.
 
-    Both outputs are lazy and share one persisted cache of the check flags, so
-    each row gets one result even for nondeterministic predicates. Call
-    ``unpersist_row_check_cache`` on either output after its last action to
-    release the cache.
+    Both outputs are lazy and do not persist or eagerly scan the input by
+    default, avoiding executor memory pressure on large DataFrames with
+    deterministic predicates. Pass ``storage_level`` (for example
+    ``StorageLevel.DISK_ONLY`` or ``StorageLevel.MEMORY_AND_DISK``) to persist
+    one shared cache of the check flags lazily so the first action caches them
+    for subsequent actions (for example, when checks use nondeterministic
+    predicates), then call ``unpersist_row_check_cache`` on either output after
+    its last action to release the cache.
 
     Args:
         df: Rows to validate.
         checks: Row checks to apply.
+        storage_level: Optional Spark ``StorageLevel`` to persist the check
+            flags lazily across both outputs. Defaults to ``None`` (no
+            persistence).
 
     Returns:
         A tuple containing passing rows and failing rows.
@@ -180,10 +203,8 @@ def separate_passing_and_failing_rows(
         _require_valid_check(df, check)
     hit, *flags = _unused_column_names(df, _HIT, len(checks) + 1)
     flagged = df.select("*", *[_fails(c).alias(f) for c, f in zip(checks, flags)])
-    from pyspark import StorageLevel
-
-    flagged = flagged.persist(StorageLevel.MEMORY_AND_DISK)
-    flagged.count()
+    if storage_level is not None:
+        flagged = flagged.persist(storage_level)
     violation_name_column = _matching_column_name(df, "violation_name")
     severity_column = _matching_column_name(df, "severity")
     context_column = _matching_column_name(df, "context")
@@ -231,8 +252,9 @@ def separate_passing_and_failing_rows(
     for flag in flags:
         any_fails = any_fails | F.col(flag)
     passing = flagged.where(~any_fails).drop(*flags)
-    setattr(passing, "_overture_row_check_cache", flagged)
-    setattr(failing, "_overture_row_check_cache", flagged)
+    if storage_level is not None:
+        setattr(passing, "_overture_row_check_cache", flagged)
+        setattr(failing, "_overture_row_check_cache", flagged)
     return passing, failing
 
 

@@ -102,6 +102,15 @@ def test_unpersist_row_check_cache_releases_shared_cache_once():
     unpersist_row_check_cache(passing, failing)
 
     cache.unpersist.assert_called_once_with()
+    assert not hasattr(passing, "_overture_row_check_cache")
+    assert not hasattr(failing, "_overture_row_check_cache")
+
+
+def test_unpersist_row_check_cache_is_noop_without_attached_cache():
+    class _PlainDataFrame:
+        pass
+
+    unpersist_row_check_cache(_PlainDataFrame(), _PlainDataFrame())  # ty: ignore[invalid-argument-type]
 
 
 def test_report_helper_releases_row_check_cache_on_write_failure(monkeypatch):
@@ -110,10 +119,16 @@ def test_report_helper_releases_row_check_cache_on_write_failure(monkeypatch):
     passing = MagicMock()
     failing = MagicMock()
     cleanup = MagicMock()
+    seen_storage_levels = []
+
+    def fake_separate(_df, _checks, *, storage_level=None):
+        seen_storage_levels.append(storage_level)
+        return passing, failing
+
     monkeypatch.setattr(
         row_check_module,
         "separate_passing_and_failing_rows",
-        lambda _df, _checks: (passing, failing),
+        fake_separate,
     )
 
     def fail_write(_failing, _names, _path, _entity):
@@ -126,6 +141,7 @@ def test_report_helper_releases_row_check_cache_on_write_failure(monkeypatch):
         cleanup,
     )
 
+    sentinel_level = MagicMock()
     with pytest.raises(RuntimeError, match="write failed"):
         report_and_drop_failing_rows(
             MagicMock(),
@@ -136,7 +152,9 @@ def test_report_helper_releases_row_check_cache_on_write_failure(monkeypatch):
                 id="id",
                 version="version",
             ),
+            storage_level=sentinel_level,
         )
+    assert seen_storage_levels == [sentinel_level]
     cleanup.assert_called_once_with(passing, failing)
 
 
@@ -148,10 +166,16 @@ def test_report_helper_preserves_row_check_cache_for_lazy_passing_output(
     passing = MagicMock()
     failing = MagicMock()
     cleanup = MagicMock()
+    seen_storage_levels = []
+
+    def fake_separate(_df, _checks, *, storage_level=None):
+        seen_storage_levels.append(storage_level)
+        return passing, failing
+
     monkeypatch.setattr(
         row_check_module,
         "separate_passing_and_failing_rows",
-        lambda _df, _checks: (passing, failing),
+        fake_separate,
     )
     monkeypatch.setattr(
         row_check_module,
@@ -176,7 +200,50 @@ def test_report_helper_preserves_row_check_cache_for_lazy_passing_output(
     )
 
     assert result is passing
+    assert seen_storage_levels == [None]
     cleanup.assert_not_called()
+
+
+def test_report_failing_rows_does_not_persist_or_clear_input_cache(monkeypatch):
+    import overture_spark.entity_violations.row_check as row_check_module
+
+    input_df = MagicMock()
+    upstream_cache = MagicMock()
+    input_df._overture_row_check_cache = upstream_cache
+    passing = MagicMock()
+    failing = MagicMock()
+    seen_storage_levels = []
+
+    def fake_separate(_df, _checks, *, storage_level=None):
+        seen_storage_levels.append(storage_level)
+        return passing, failing
+
+    monkeypatch.setattr(
+        row_check_module,
+        "separate_passing_and_failing_rows",
+        fake_separate,
+    )
+    monkeypatch.setattr(
+        row_check_module,
+        "_overwrite_partitions",
+        lambda _failing, _names, _path, _entity: None,
+    )
+
+    result = report_failing_rows(
+        input_df,
+        [RowCheck("bad", "id = 1")],
+        "s3://bucket/path",
+        ViolatingEntityIdentifier(
+            dataset="dataset",
+            id="id",
+            version="version",
+        ),
+    )
+
+    assert result is input_df
+    assert seen_storage_levels == [None]
+    upstream_cache.unpersist.assert_not_called()
+    assert input_df._overture_row_check_cache is upstream_cache
 
 
 def test_entity_violations_update_job_owns_table_merge_and_metrics(monkeypatch):
@@ -691,13 +758,30 @@ def test_context_expression_is_guarded_by_failure(spark):
 @pytest.mark.spark
 @needs_spark
 def test_nondeterministic_predicates_use_one_materialized_flag_set(spark):
-    df = spark.createDataFrame([(id,) for id in range(100)], "id int")
-    passing, failing = separate_passing_and_failing_rows(
-        df,
-        [RowCheck("random", "rand() < 0.5")],
+    import random
+
+    from pyspark import StorageLevel
+    import pyspark.sql.functions as F
+
+    udf_name = "_test_row_check_coin_flip"
+    spark.udf.register(
+        udf_name,
+        F.udf(lambda: random.random() < 0.5, "boolean").asNondeterministic(),
     )
-    passing_ids = {row.id for row in passing.collect()}
-    failing_ids = {row.id for row in failing.collect()}
+    df = spark.createDataFrame([(id,) for id in range(100)], "id int")
+    try:
+        passing, failing = separate_passing_and_failing_rows(
+            df,
+            [RowCheck("random", f"{udf_name}()")],
+            storage_level=StorageLevel.MEMORY_AND_DISK,
+        )
+        try:
+            passing_ids = {row.id for row in passing.collect()}
+            failing_ids = {row.id for row in failing.collect()}
+        finally:
+            unpersist_row_check_cache(passing, failing)
+    finally:
+        spark.sql(f"DROP TEMPORARY FUNCTION IF EXISTS {udf_name}")
     assert passing_ids.isdisjoint(failing_ids)
     assert passing_ids | failing_ids == set(range(100))
     assert failing_ids
@@ -705,7 +789,41 @@ def test_nondeterministic_predicates_use_one_materialized_flag_set(spark):
 
 @pytest.mark.spark
 @needs_spark
-def test_row_separation_uses_recomputable_persistence(spark, monkeypatch):
+def test_row_separation_is_lazy_without_persistence_by_default(spark, monkeypatch):
+    from pyspark.sql import DataFrame
+
+    def reject_persist(self, *_args, **_kwargs):
+        raise AssertionError("default row separation must not persist")
+
+    def reject_cache(self):
+        raise AssertionError("default row separation must not cache")
+
+    def reject_count(self):
+        raise AssertionError("default row separation must not eagerly count")
+
+    def reject_local_checkpoint(self, eager=False):
+        raise AssertionError("row separation must not use local checkpoints")
+
+    monkeypatch.setattr(DataFrame, "persist", reject_persist)
+    monkeypatch.setattr(DataFrame, "cache", reject_cache)
+    monkeypatch.setattr(DataFrame, "count", reject_count)
+    monkeypatch.setattr(DataFrame, "localCheckpoint", reject_local_checkpoint)
+
+    df = spark.createDataFrame([(1,), (2,)], "id int")
+    passing, failing = separate_passing_and_failing_rows(
+        df,
+        [RowCheck("even", "id % 2 = 0")],
+    )
+    assert not hasattr(passing, "_overture_row_check_cache")
+    assert not hasattr(failing, "_overture_row_check_cache")
+    unpersist_row_check_cache(passing, failing)
+    assert [row.id for row in passing.collect()] == [1]
+    assert [row.id for row in failing.collect()] == [2]
+
+
+@pytest.mark.spark
+@needs_spark
+def test_row_separation_opt_in_uses_recomputable_persistence(spark, monkeypatch):
     from pyspark import StorageLevel
     from pyspark.sql import DataFrame
 
@@ -717,20 +835,30 @@ def test_row_separation_uses_recomputable_persistence(spark, monkeypatch):
         persist_calls.append(storage_level)
         return original_persist(self, storage_level)
 
+    def reject_count(self):
+        raise AssertionError("opt-in row separation must not eagerly count")
+
     def reject_local_checkpoint(self, eager=False):
         raise AssertionError("row separation must not use local checkpoints")
 
     monkeypatch.setattr(DataFrame, "persist", tracked_persist)
+    monkeypatch.setattr(DataFrame, "count", reject_count)
     monkeypatch.setattr(DataFrame, "localCheckpoint", reject_local_checkpoint)
     try:
         df = spark.createDataFrame([(1,), (2,)], "id int")
         passing, failing = separate_passing_and_failing_rows(
             df,
             [RowCheck("even", "id % 2 = 0")],
+            storage_level=StorageLevel.DISK_ONLY,
         )
+        assert hasattr(passing, "_overture_row_check_cache")
+        assert hasattr(failing, "_overture_row_check_cache")
         assert [row.id for row in passing.collect()] == [1]
         assert [row.id for row in failing.collect()] == [2]
-        assert persist_calls == [StorageLevel.MEMORY_AND_DISK]
+        assert persist_calls == [StorageLevel.DISK_ONLY]
+        unpersist_row_check_cache(passing, failing)
+        assert not hasattr(passing, "_overture_row_check_cache")
+        assert not hasattr(failing, "_overture_row_check_cache")
     finally:
         spark.catalog.clearCache()
         monkeypatch.setattr(DataFrame, "localCheckpoint", original_local_checkpoint)
