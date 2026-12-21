@@ -758,19 +758,30 @@ def test_context_expression_is_guarded_by_failure(spark):
 @pytest.mark.spark
 @needs_spark
 def test_nondeterministic_predicates_use_one_materialized_flag_set(spark):
-    from pyspark import StorageLevel
+    import random
 
-    df = spark.createDataFrame([(id,) for id in range(100)], "id int")
-    passing, failing = separate_passing_and_failing_rows(
-        df,
-        [RowCheck("random", "rand() < 0.5")],
-        storage_level=StorageLevel.MEMORY_AND_DISK,
+    from pyspark import StorageLevel
+    import pyspark.sql.functions as F
+
+    udf_name = "_test_row_check_coin_flip"
+    spark.udf.register(
+        udf_name,
+        F.udf(lambda: random.random() < 0.5, "boolean").asNondeterministic(),
     )
+    df = spark.createDataFrame([(id,) for id in range(100)], "id int")
     try:
-        passing_ids = {row.id for row in passing.collect()}
-        failing_ids = {row.id for row in failing.collect()}
+        passing, failing = separate_passing_and_failing_rows(
+            df,
+            [RowCheck("random", f"{udf_name}()")],
+            storage_level=StorageLevel.MEMORY_AND_DISK,
+        )
+        try:
+            passing_ids = {row.id for row in passing.collect()}
+            failing_ids = {row.id for row in failing.collect()}
+        finally:
+            unpersist_row_check_cache(passing, failing)
     finally:
-        unpersist_row_check_cache(passing, failing)
+        spark.sql(f"DROP TEMPORARY FUNCTION IF EXISTS {udf_name}")
     assert passing_ids.isdisjoint(failing_ids)
     assert passing_ids | failing_ids == set(range(100))
     assert failing_ids
@@ -824,10 +835,14 @@ def test_row_separation_opt_in_uses_recomputable_persistence(spark, monkeypatch)
         persist_calls.append(storage_level)
         return original_persist(self, storage_level)
 
+    def reject_count(self):
+        raise AssertionError("opt-in row separation must not eagerly count")
+
     def reject_local_checkpoint(self, eager=False):
         raise AssertionError("row separation must not use local checkpoints")
 
     monkeypatch.setattr(DataFrame, "persist", tracked_persist)
+    monkeypatch.setattr(DataFrame, "count", reject_count)
     monkeypatch.setattr(DataFrame, "localCheckpoint", reject_local_checkpoint)
     try:
         df = spark.createDataFrame([(1,), (2,)], "id int")
@@ -847,37 +862,6 @@ def test_row_separation_opt_in_uses_recomputable_persistence(spark, monkeypatch)
     finally:
         spark.catalog.clearCache()
         monkeypatch.setattr(DataFrame, "localCheckpoint", original_local_checkpoint)
-
-
-@pytest.mark.spark
-@needs_spark
-def test_row_separation_unpersists_when_materialization_count_fails(spark, monkeypatch):
-    from pyspark import StorageLevel
-    from pyspark.sql import DataFrame
-
-    unpersisted = []
-    original_unpersist = DataFrame.unpersist
-
-    def fail_count(self):
-        raise RuntimeError("count failed")
-
-    def tracked_unpersist(self, blocking=False):
-        unpersisted.append(self)
-        return original_unpersist(self, blocking=blocking)
-
-    monkeypatch.setattr(DataFrame, "count", fail_count)
-    monkeypatch.setattr(DataFrame, "unpersist", tracked_unpersist)
-    try:
-        df = spark.createDataFrame([(1,), (2,)], "id int")
-        with pytest.raises(RuntimeError, match="count failed"):
-            separate_passing_and_failing_rows(
-                df,
-                [RowCheck("even", "id % 2 = 0")],
-                storage_level=StorageLevel.DISK_ONLY,
-            )
-        assert len(unpersisted) == 1
-    finally:
-        spark.catalog.clearCache()
 
 
 @pytest.mark.spark

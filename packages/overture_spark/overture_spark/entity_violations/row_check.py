@@ -68,20 +68,18 @@ def report_and_drop_failing_rows(
 
     The returned DataFrame is lazy, but writing violations eagerly evaluates
     the input before this helper returns. By default, check flags are not
-    persisted and no separate flag-materialization scan is run. Pass
-    ``storage_level`` to persist and eagerly materialize the check flags once
-    (for example, when checks use nondeterministic predicates), then call
-    ``unpersist_row_check_cache`` on the returned DataFrame after its last
-    action to release that cache.
+    persisted. Pass ``storage_level`` to persist the check flags once across
+    the violation write and returned DataFrame (for example, when checks use
+    nondeterministic predicates), then call ``unpersist_row_check_cache`` on
+    the returned DataFrame after its last action to release that cache.
 
     Args:
         df: Rows to validate.
         checks: Row checks to apply.
         path: Violation partition output path.
         violating_entity: SQL expressions identifying violating entities.
-        storage_level: Optional Spark ``StorageLevel`` to persist and eagerly
-            materialize the check flags once before separating rows. Defaults
-            to ``None`` (lazy, no persistence).
+        storage_level: Optional Spark ``StorageLevel`` to persist the check
+            flags across both outputs. Defaults to ``None`` (no persistence).
 
     Returns:
         Rows that pass every check.
@@ -105,7 +103,8 @@ def report_failing_rows(
 ) -> "DataFrame":
     """Write every check failure and return every input row.
 
-    Does not persist or eagerly scan the input.
+    Writing violations eagerly evaluates the input before this helper returns,
+    without persisting check flags.
 
     Args:
         df: Rows to validate.
@@ -156,15 +155,16 @@ def separate_passing_and_failing_rows(
     default, avoiding executor memory pressure on large DataFrames with
     deterministic predicates. Pass ``storage_level`` (for example
     ``StorageLevel.DISK_ONLY`` or ``StorageLevel.MEMORY_AND_DISK``) to persist
-    and eagerly materialize one shared cache of the check flags when checks use
-    nondeterministic predicates, then call ``unpersist_row_check_cache`` on
-    either output after its last action to release the cache.
+    one shared cache of the check flags lazily so the first action caches them
+    for subsequent actions (for example, when checks use nondeterministic
+    predicates), then call ``unpersist_row_check_cache`` on either output after
+    its last action to release the cache.
 
     Args:
         df: Rows to validate.
         checks: Row checks to apply.
-        storage_level: Optional Spark ``StorageLevel`` to persist and eagerly
-            materialize the check flags once. Defaults to ``None`` (lazy, no
+        storage_level: Optional Spark ``StorageLevel`` to persist the check
+            flags lazily across both outputs. Defaults to ``None`` (no
             persistence).
 
     Returns:
@@ -205,11 +205,6 @@ def separate_passing_and_failing_rows(
     flagged = df.select("*", *[_fails(c).alias(f) for c, f in zip(checks, flags)])
     if storage_level is not None:
         flagged = flagged.persist(storage_level)
-        try:
-            flagged.count()
-        except Exception:
-            flagged.unpersist()
-            raise
     violation_name_column = _matching_column_name(df, "violation_name")
     severity_column = _matching_column_name(df, "severity")
     context_column = _matching_column_name(df, "context")
