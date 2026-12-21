@@ -562,7 +562,7 @@ class TestCopyPrefix:
         )
 
 
-class TestCopyPrefixReplace:
+class TestCopyPrefixClearDestination:
     @staticmethod
     def _s3(listings):
         s3 = MagicMock()
@@ -580,7 +580,7 @@ class TestCopyPrefixReplace:
         s3.delete_objects.side_effect = lambda **kw: calls.append("delete") or {}
         s3.copy.side_effect = lambda **kw: calls.append("copy")
         with patch("overture_core.cloud.aws.object.boto3.client", return_value=s3):
-            result = copy_prefix("b", "src", "b", "dst", replace=True)
+            result = copy_prefix("b", "src", "b", "dst", clear_destination=True)
 
         assert calls == ["delete", "copy"]
         assert result == CopyResult(files_copied=1, total_bytes=5)
@@ -591,7 +591,7 @@ class TestCopyPrefixReplace:
     def test_sibling_prefix_is_not_listed_for_deletion(self):
         s3 = self._s3([[{}], [{}]])
         with patch("overture_core.cloud.aws.object.boto3.client", return_value=s3):
-            copy_prefix("b", "src", "b", "type=division", replace=True)
+            copy_prefix("b", "src", "b", "type=division", clear_destination=True)
         first = s3.get_paginator.return_value.paginate.call_args_list[0]
         assert first.kwargs == {"Bucket": "b", "Prefix": "type=division/"}
 
@@ -609,27 +609,29 @@ class TestCopyPrefixReplace:
         s3 = MagicMock()
         with patch("overture_core.cloud.aws.object.boto3.client", return_value=s3):
             with pytest.raises(ValueError, match="overlap"):
-                copy_prefix("b", src, "b", dst, replace=True)
+                copy_prefix("b", src, "b", dst, clear_destination=True)
         s3.delete_objects.assert_not_called()
         s3.copy.assert_not_called()
 
     def test_same_prefix_in_different_buckets_is_allowed(self):
         s3 = self._s3([[{}], [{}]])
         with patch("overture_core.cloud.aws.object.boto3.client", return_value=s3):
-            copy_prefix("a", "p", "b", "p", replace=True)
+            copy_prefix("a", "p", "b", "p", clear_destination=True)
 
     def test_invalid_config_raises_before_deleting(self):
         s3 = MagicMock()
         with patch("overture_core.cloud.aws.object.boto3.client", return_value=s3):
             with pytest.raises(ValueError):
-                copy_prefix("a", "p", "b", "q", replace=True, max_concurrency=0)
+                copy_prefix(
+                    "a", "p", "b", "q", clear_destination=True, max_concurrency=0
+                )
         s3.delete_objects.assert_not_called()
 
     def test_empty_destination_raises(self):
         s3 = MagicMock()
         with patch("overture_core.cloud.aws.object.boto3.client", return_value=s3):
             with pytest.raises(ValueError):
-                copy_prefix("a", "p", "b", "", replace=True)
+                copy_prefix("a", "p", "b", "", clear_destination=True)
         s3.copy.assert_not_called()
 
 

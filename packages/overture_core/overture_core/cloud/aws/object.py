@@ -673,7 +673,7 @@ def copy_prefix(
     destination_prefix: str,
     *,
     max_concurrency: int = _DEFAULT_MAX_CONCURRENCY,
-    replace: bool = False,
+    clear_destination: bool = False,
 ) -> CopyResult:
     """Copy every object under *source_prefix* to *destination_prefix*.
 
@@ -687,7 +687,7 @@ def copy_prefix(
         destination_bucket: Bucket to copy objects into.
         destination_prefix: Prefix under *destination_bucket* to copy into.
         max_concurrency: Concurrent copy threads per object.
-        replace: If true, delete everything under *destination_prefix* before
+        clear_destination: If true, delete everything under *destination_prefix* before
             copying, so files from an earlier run don't linger. Prefixes are
             treated as folders, so ``type=division`` leaves
             ``type=division_area`` alone.
@@ -696,10 +696,10 @@ def copy_prefix(
         A :class:`CopyResult` with the number of files and bytes copied.
 
     Raises:
-        ValueError: If *replace* is true and the source and destination
+        ValueError: If *clear_destination* is true and the source and destination
             prefixes are the same or nested in one another, or if
             *destination_prefix* is empty.
-        DeletePrefixError: If *replace* is true and S3 failed to delete any
+        DeletePrefixError: If *clear_destination* is true and S3 failed to delete any
             destination object. Nothing is copied in that case.
     """
     s3 = boto3.client("s3")
@@ -709,7 +709,7 @@ def copy_prefix(
         max_concurrency=max_concurrency,
     )
 
-    if replace:
+    if clear_destination:
         src = source_prefix.strip("/")
         dst = destination_prefix.strip("/")
         if source_bucket == destination_bucket and (
@@ -720,7 +720,7 @@ def copy_prefix(
             or dst.startswith(f"{src}/")
         ):
             raise ValueError(
-                f"Cannot replace s3://{destination_bucket}/{dst}/ from "
+                f"Cannot clear s3://{destination_bucket}/{dst}/ from "
                 f"s3://{source_bucket}/{src}/: the prefixes overlap"
             )
         delete_prefix(destination_bucket, dst, client=s3)
