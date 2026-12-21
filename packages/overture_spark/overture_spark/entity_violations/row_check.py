@@ -66,10 +66,11 @@ def report_and_drop_failing_rows(
 ) -> "DataFrame":
     """Write every check failure and return the rows that pass every check.
 
-    The returned DataFrame is lazy and does not persist or eagerly scan the
-    input by default. Pass ``storage_level`` to persist and eagerly materialize
-    the check flags once (for example, when checks use nondeterministic
-    predicates); when ``storage_level`` is set, call
+    The returned DataFrame is lazy, but writing violations eagerly evaluates
+    the input before this helper returns. By default, check flags are not
+    persisted and no separate flag-materialization scan is run. Pass
+    ``storage_level`` to persist and eagerly materialize the check flags once
+    (for example, when checks use nondeterministic predicates), then call
     ``unpersist_row_check_cache`` on the returned DataFrame after its last
     action to release that cache.
 
