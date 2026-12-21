@@ -673,6 +673,7 @@ def copy_prefix(
     destination_prefix: str,
     *,
     max_concurrency: int = _DEFAULT_MAX_CONCURRENCY,
+    clear_destination: bool = False,
 ) -> CopyResult:
     """Copy every object under *source_prefix* to *destination_prefix*.
 
@@ -686,9 +687,20 @@ def copy_prefix(
         destination_bucket: Bucket to copy objects into.
         destination_prefix: Prefix under *destination_bucket* to copy into.
         max_concurrency: Concurrent copy threads per object.
+        clear_destination: If true, delete everything under *destination_prefix* before
+            copying, so files from an earlier run don't linger. Prefixes are
+            treated as folders, so ``type=division`` leaves
+            ``type=division_area`` alone.
 
     Returns:
         A :class:`CopyResult` with the number of files and bytes copied.
+
+    Raises:
+        ValueError: If *clear_destination* is true and the source and destination
+            prefixes are the same or nested in one another, or if
+            *destination_prefix* is empty.
+        DeletePrefixError: If *clear_destination* is true and S3 failed to delete any
+            destination object. Nothing is copied in that case.
     """
     s3 = boto3.client("s3")
     transfer_config = TransferConfig(
@@ -696,6 +708,22 @@ def copy_prefix(
         multipart_chunksize=_MULTIPART_CHUNK_BYTES,
         max_concurrency=max_concurrency,
     )
+
+    if clear_destination:
+        src = source_prefix.strip("/")
+        dst = destination_prefix.strip("/")
+        if source_bucket == destination_bucket and (
+            not src
+            or not dst
+            or src == dst
+            or src.startswith(f"{dst}/")
+            or dst.startswith(f"{src}/")
+        ):
+            raise ValueError(
+                f"Cannot clear s3://{destination_bucket}/{dst}/ from "
+                f"s3://{source_bucket}/{src}/: the prefixes overlap"
+            )
+        delete_prefix(destination_bucket, dst, client=s3)
 
     source_prefix = source_prefix.strip("/")
     destination_prefix = destination_prefix.strip("/")
