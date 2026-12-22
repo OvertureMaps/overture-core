@@ -44,6 +44,12 @@ MAX_PLAN_STRING_LENGTH = "100000000"
 
 
 class PackageNotFoundError(Exception):
+    """A required Python distribution is not installed.
+
+    Attributes:
+        package_name: Name of the missing distribution.
+    """
+
     def __init__(self, package_name: str) -> None:
         super().__init__(
             f"Package '{package_name}' is not installed or could not be found."
@@ -52,6 +58,11 @@ class PackageNotFoundError(Exception):
 
 
 def get_package_version(package_name: str) -> str:
+    """Return the installed version of a distribution.
+
+    Raises:
+        PackageNotFoundError: If the distribution is not installed.
+    """
     from importlib.metadata import PackageNotFoundError as _DistNotFound
     from importlib.metadata import version
 
@@ -62,6 +73,8 @@ def get_package_version(package_name: str) -> str:
 
 
 class SparkPlatform(IntEnum):
+    """Platform a Spark job runs on."""
+
     GLUE = auto()
     DATABRICKS = auto()
     WHEROBOTS = auto()
@@ -69,6 +82,7 @@ class SparkPlatform(IntEnum):
 
     @classmethod
     def autodetect(cls) -> "SparkPlatform":
+        """Detect the current platform, falling back to ``LOCAL``."""
         if cls.isRunningInGlue():
             return SparkPlatform.GLUE
         elif cls.isRunningInDatabricks():
@@ -80,6 +94,11 @@ class SparkPlatform(IntEnum):
 
     @classmethod
     def from_str(cls, name: str) -> Self:
+        """Return the platform named *name*, ignoring case.
+
+        Raises:
+            ValueError: If no platform has that name.
+        """
         # Normalize the input name to uppercase
         normalized_name = name.upper()
         if normalized_name in cls.__members__:
@@ -88,12 +107,14 @@ class SparkPlatform(IntEnum):
 
     @classmethod
     def isRunningInDatabricks(cls) -> bool:
+        """Whether the Databricks runtime variable and ``pyspark.dbutils`` are present."""
         if "DATABRICKS_RUNTIME_VERSION" not in os.environ:
             return False
         return find_spec("pyspark.dbutils") is not None
 
     @classmethod
     def isRunningInDatabricksNotebook(cls) -> bool:
+        """Whether ``__main__`` has the ``dbutils`` object a Databricks notebook injects."""
         # dbutils is injected into the *notebook's* execution namespace
         # (__main__ when run through Databricks' REPL), not into whichever
         # module happens to define this classmethod. A bare `dbutils` name
@@ -105,6 +126,7 @@ class SparkPlatform(IntEnum):
 
     @classmethod
     def isRunningInGlue(cls) -> bool:
+        """Whether the AWS Glue runtime library ``awsglue`` is importable."""
         try:
             return find_spec("awsglue.utils") is not None
         except ModuleNotFoundError:
@@ -112,6 +134,7 @@ class SparkPlatform(IntEnum):
 
     @classmethod
     def isRunningInWherobots(cls) -> bool:
+        """Whether Wherobots environment variables, paths or modules are present."""
         marker_env_vars = (
             "WHEROBOTS_RUNTIME_VERSION",
             "WHEROBOTS_RUNTIME",
@@ -139,18 +162,41 @@ class SparkPlatform(IntEnum):
 
 
 class SparkSedona:
+    """Resolve Spark, Sedona and GeoTools versions and Maven coordinates."""
+
     @classmethod
     def getPySparkVersion(cls) -> str:
+        """Return the installed ``pyspark`` version.
+
+        Raises:
+            PackageNotFoundError: If ``pyspark`` is not installed.
+        """
         return get_package_version("pyspark")
 
     @classmethod
     def getSedonaVersion(cls) -> str:
+        """Return the installed ``apache-sedona`` version.
+
+        Raises:
+            PackageNotFoundError: If ``apache-sedona`` is not installed.
+        """
         return get_package_version("apache-sedona")
 
     @classmethod
     def getSparkVersionForSedona(
         cls, py_spark_version: str, sedona_version: str
     ) -> str:
+        """Return the Spark ``major.minor`` used in the Sedona artifact name.
+
+        Spark 3.3 and earlier map to ``3.0`` when Sedona is 1.6 or earlier.
+
+        Args:
+            py_spark_version: Spark version; if empty, the installed one.
+            sedona_version: Sedona version; if empty, the installed one.
+
+        Raises:
+            RuntimeError: If the Spark major version is not 3.
+        """
         # https://sedona.apache.org/latest-snapshot/setup/install-python/#prepare-sedona-spark-jar
         spark_v = py_spark_version or cls.getPySparkVersion()
         sparkMajorVersion, sparkMinorVersion = spark_v.split(".")[:2]
@@ -170,6 +216,11 @@ class SparkSedona:
 
     @classmethod
     def getGeotoolsWrapperVersion(cls, sedona_version: str) -> str:
+        """Return the GeoTools version paired with a Sedona ``major.minor``.
+
+        Raises:
+            RuntimeError: If the Sedona minor version is not supported.
+        """
         # see https://repo1.maven.org/maven2/org/datasyslab/geotools-wrapper/
         # Keyed by Sedona major.minor; new minors must be added deliberately
         # (and the apache-sedona upper bound in pyproject.toml raised with them).
@@ -197,6 +248,18 @@ class SparkSedona:
         py_spark_version: str,
         sedona_version: str,
     ) -> List[str]:
+        """Return the Maven coordinates of the Sedona and GeoTools JARs.
+
+        Args:
+            spark_platform: Target platform. ``LOCAL`` uses the unshaded artifact.
+            scala_version: Scala binary version, such as ``2.12``.
+            py_spark_version: Spark version.
+            sedona_version: Sedona version.
+
+        Returns:
+            The coordinates, or an empty list on Databricks, where the cluster
+            setup provides the JARs.
+        """
         if spark_platform == SparkPlatform.DATABRICKS:
             # on databricks, sedona packages need to be configured in cluster setup
             return []
@@ -215,6 +278,22 @@ def getSparkSedonaSession(
     extra_spark_conf: Dict[str, str] | None = None,
     extra_packages: List[str] | None = None,
 ) -> "SparkSession":
+    """Return a Spark session with Sedona registered.
+
+    Args:
+        spark_platform: Target platform; autodetected when omitted.
+        app_name: Spark application name.
+        extra_spark_conf: Additional Spark configuration entries.
+        extra_packages: Additional Maven coordinates, used only on ``LOCAL``.
+
+    Returns:
+        The Sedona-enabled session. In a Databricks notebook, it is built on
+        the notebook's existing session.
+
+    Raises:
+        RuntimeError: If ``extra_spark_conf`` is given in a Databricks
+            notebook, or the local JAR versions cannot be resolved.
+    """
     # Lazy: this is the one call site that actually needs pyspark/sedona
     # installed and starts a JVM, see the module docstring.
     from pyspark.sql import SparkSession
@@ -284,11 +363,18 @@ def getSparkSedonaSession(
 
 
 def isLocalSpark(spark: "SparkSession") -> bool:
+    """Whether the session's master is ``local``."""
     master = spark.conf.get("spark.master")
     return bool(master and master.startswith("local"))
 
 
 class HadoopAwsInstaller:
+    """Find the ``hadoop-aws`` package matching pyspark's bundled Hadoop.
+
+    Attributes:
+        jarPath: pyspark's ``jars`` directory, or ``None`` if pyspark is not found.
+    """
+
     def __init__(self) -> None:
         # Resolve pyspark's own install location via its module spec instead
         # of site.getsitepackages(), which only looks at the interpreter's
@@ -304,6 +390,13 @@ class HadoopAwsInstaller:
             self.jarPath = None
 
     def install(self) -> list[str]:
+        """Return the ``hadoop-aws`` Maven coordinate for Spark to fetch.
+
+        Nothing is downloaded or installed by this call.
+
+        Raises:
+            RuntimeError: If the bundled Hadoop version cannot be determined.
+        """
         hadoopVersion = self._getInstalledVersion()
         if not bool(hadoopVersion):
             raise RuntimeError(

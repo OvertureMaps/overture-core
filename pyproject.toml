@@ -8,6 +8,16 @@ package = false
 
 [dependency-groups]
 dev = ["ruff==0.17.7", "ty==1.4.0"]
+# Builds the API docs site (see mkdocs.yml).
+docs = [
+    { include-group = "dev" },  # mkdocstrings formats signatures with ruff
+    "mkdocs==1.6.1",
+    "mkdocs-api-autonav==0.4.0",
+    "mkdocs-include-markdown-plugin==7.3.2",
+    "mkdocs-material==9.8.2",
+    "mkdocstrings==1.0.8",
+    "mkdocstrings-python==2.0.11",
+]
 
 [tool.ruff.format]
 # ruff format is Black-compatible by default.
@@ -19,11 +29,17 @@ ignore = [
 ]
 select = [
    "ANN",  # require parameter and return type annotations on all functions
+   "D100", # module docstrings: the API docs site is generated from docstrings
+   "D101", # public classes
+   "D102", # public methods
+   "D103", # public functions
+   "D104", # public packages
+   "D106", # public nested classes
    "F401", # unused imports
    "F403", # star imports (`from x import *`)
    "F821", # undefined names (missing imports / typos)
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"**/tests/**" = ["ANN", "E402", "E712", "F811", "F405", "F403"]
-"**/conftest.py" = ["ANN", "F401"]  # pytest discovers fixtures via import side effects
+"**/tests/**" = ["ANN", "D", "E402", "E712", "F811", "F405", "F403"]
+"**/conftest.py" = ["ANN", "D", "F401"]  # pytest discovers fixtures via import side effects

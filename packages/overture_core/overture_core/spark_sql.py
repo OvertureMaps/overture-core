@@ -10,6 +10,15 @@ from sqlglot.errors import ParseError
 
 @dataclass(frozen=True)
 class SqlColumn:
+    """A column for `create_table_sql`.
+
+    Attributes:
+        name: Column name.
+        sql_type: Spark SQL type, without nullability or comment.
+        nullable: Whether the column accepts nulls.
+        comment: Column comment, if any.
+    """
+
     name: str
     sql_type: str
     nullable: bool = True

@@ -109,13 +109,16 @@ class TaskExecutionSummary:
 
     @property
     def bytes_transferred_human(self) -> str:
+        """``bytes_transferred`` formatted with a binary unit."""
         return format_bytes(self.bytes_transferred)
 
     @property
     def total_duration_human(self) -> str:
+        """Total duration in seconds, such as ``12.34s``."""
         return f"{self.total_duration_ms / 1000:.2f}s"
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the fields plus the two human-readable values as a dict."""
         data = asdict(self)
         data["bytes_transferred_human"] = self.bytes_transferred_human
         data["total_duration_human"] = self.total_duration_human

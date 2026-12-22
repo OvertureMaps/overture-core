@@ -43,6 +43,8 @@ def get_codeartifact_token(domain: str, domain_owner: str, region: str) -> str:
 
 
 class PackageVersionStrategy(Enum):
+    """How `CodeArtifactPyPiClient.resolve_package_version` picks a version."""
+
     LATEST_IN_BRANCH = "LATEST_IN_BRANCH"  # assumes poetry-dynamic-versioning in use
     LATEST_STABLE = "LATEST_STABLE"
     CUSTOM = "CUSTOM"
@@ -67,12 +69,14 @@ class CodeArtifactClient:
 
     @property
     def host(self) -> str:
+        """Hostname of the CodeArtifact domain's repository endpoint."""
         return (
             f"{self.domain}-{self.domain_owner}"
             f".d.codeartifact.{self.region_name}.amazonaws.com"
         )
 
     def get_auth_token(self) -> str:
+        """Return the cached authorization token, minting a new one near expiry."""
         if (
             not self.auth_token
             or not self.auth_token_expiration
@@ -198,6 +202,10 @@ class CodeArtifactPyPiClient(CodeArtifactClient):
         return versions
 
     def get_url(self) -> str:
+        """Return the pip index URL.
+
+        The URL embeds the authorization token, so treat it as a secret.
+        """
         return f"https://aws:{self.get_auth_token()}@{self.host}/pypi/{self.repository}/simple/"
 
 
@@ -239,6 +247,7 @@ class CodeArtifactMavenClient(CodeArtifactClient):
     """Locate and stage artifacts in a CodeArtifact Maven repository."""
 
     def get_url(self) -> str:
+        """Return the Maven repository base URL, without credentials."""
         return f"https://{self.host}/maven/{self.repository}/"
 
     def exists(self, path: str) -> bool:

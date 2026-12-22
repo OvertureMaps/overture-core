@@ -27,6 +27,7 @@ class ContentMd5ClearResult:
     errors: list[str]
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the result as a dict, with ``errors`` reduced to a count."""
         data = asdict(self)
         data["errors"] = len(self.errors)
         return data

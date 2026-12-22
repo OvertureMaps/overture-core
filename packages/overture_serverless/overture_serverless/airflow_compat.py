@@ -202,6 +202,14 @@ class Variable(metaclass=_VariableMeta):
     def get(
         key: str, default_var: Any = _NOTSET, deserialize_json: bool = False
     ) -> Any:
+        """Read an Airflow Variable on either Airflow 2.x or 3.x.
+
+        Args:
+            key: Variable name.
+            default_var: Value returned when the Variable is missing. If omitted,
+                Airflow's own missing-Variable behavior applies.
+            deserialize_json: Parse the stored value as JSON.
+        """
         real = _real_variable()
         if default_var is _NOTSET:
             return real.get(key, deserialize_json=deserialize_json)

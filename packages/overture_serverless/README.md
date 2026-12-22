@@ -5,11 +5,14 @@
 
 Base class for portable, framework-agnostic "job" classes, plus the Airflow-facing backends that launch them. A published package that gets installed at run time wherever a job actually executes, and provides the contract your job subclasses.
 
+Documentation: <https://labs.overturemaps.org/overture-core/overture_serverless/>
+
 It contains:
+
 - `ServerlessPythonJob` — abstract base class your jobs subclass (`execute_job()`), with parameter parsing (`get_param()`) and logging (`log()`). Plain Python, no cloud dependencies — runs identically on any backend or on your laptop.
 - `backends.fargate` — the AWS ECS Fargate backend. Requires the `fargate` extra (`pip install overture-serverless[fargate]`), which pulls in `apache-airflow` and `apache-airflow-providers-amazon`; the base install stays dependency-free since `ServerlessPythonJob` runs inside the job container, not inside Airflow.
-  - `serverless_python_task_group` — an Airflow `TaskGroup` factory that runs a job on AWS ECS Fargate.
-  - `fargate_task_group` — the generic Fargate lifecycle layer `serverless_python_task_group` is built on: register → run → teardown for *any* container image and command, with no pip-install or module-dispatch assumptions.
+    - `serverless_python_task_group` — an Airflow `TaskGroup` factory that runs a job on AWS ECS Fargate.
+    - `fargate_task_group` — the generic Fargate lifecycle layer `serverless_python_task_group` is built on: register → run → teardown for *any* container image and command, with no pip-install or module-dispatch assumptions.
 
 ## Writing a job
 
@@ -84,4 +87,4 @@ diff = fargate_task_group(
 
 ## Publishing
 
-See [`PACKAGE_VERSIONING.md`](../PACKAGE_VERSIONING.md) for how a version bump here turns into a PyPI release.
+See [`PACKAGE_VERSIONING.md`](https://github.com/OvertureMaps/overture-core/blob/main/PACKAGE_VERSIONING.md) for how a version bump here turns into a PyPI release.

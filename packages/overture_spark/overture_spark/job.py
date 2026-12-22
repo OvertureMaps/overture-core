@@ -1,3 +1,5 @@
+"""Base class for Spark/Sedona jobs, with job results and parameter handling."""
+
 from __future__ import annotations
 
 import json
@@ -40,6 +42,12 @@ def is_unset(value: object) -> bool:
 
 
 class MissingParameterError(Exception):
+    """A required job parameter is unset.
+
+    Attributes:
+        param_name: Name of the missing parameter.
+    """
+
     def __init__(self, param_name: str) -> None:
         super().__init__(f"Missing required parameter: '{param_name}'")
         self.param_name = param_name
@@ -133,6 +141,18 @@ class SparkSedonaJob(ABC):
         spark_platform: SparkPlatform | None = None,
         extra_spark_conf: str | dict[str, str] = "{}",
     ) -> Self:
+        """Build the Spark session and SQL context for the job.
+
+        Args:
+            spark_platform: Target platform; autodetected when omitted.
+            extra_spark_conf: Spark configuration as a dict or JSON object string.
+
+        Returns:
+            This job.
+
+        Raises:
+            Exception: If ``extra_spark_conf`` is not valid JSON.
+        """
         # Lazy: this is the only place SparkSedonaJob touches pyspark directly,
         # matching getSparkSedonaSession's lazy-import convention.
         from pyspark.sql import SQLContext
@@ -158,6 +178,7 @@ class SparkSedonaJob(ABC):
         return self
 
     def get_result(self) -> JobResult:
+        """Create the job's result object; override to use a subclass."""
         # Default implementation of initializing a result
         # This can be overridden by child classes
         return JobResult()
@@ -263,6 +284,17 @@ class SparkSedonaJob(ABC):
         """
 
     def run(self, params: dict[str, Any] | str = "{}") -> JobResult:
+        """Run `execute_job` and capture the outcome.
+
+        A session is built first if none exists. Exceptions are not raised;
+        they are recorded on the returned result.
+
+        Args:
+            params: Job parameters as a dict or JSON object string.
+
+        Returns:
+            The job result; check ``isSuccess``.
+        """
         try:
             self.start = time.time()
             if self._spark is None:

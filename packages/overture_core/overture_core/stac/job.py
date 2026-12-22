@@ -39,7 +39,20 @@ from overture_core.stac.catalog import (
 
 
 class PublishStac(ServerlessPythonJob):
+    """Build the STAC catalog and mirror it to S3.
+
+    Job parameters are ``extras_bucket`` (required), ``release``,
+    ``source_path``, ``scratch_bucket``, ``release_bucket``, ``root_href`` and
+    ``workers``. Passing ``release`` publishes that release alone; omitting it
+    rebuilds every public release.
+    """
+
     def execute_job(self) -> None:
+        """Publish one release or all releases, depending on the parameters.
+
+        Raises:
+            ValueError: If a parameter required by the selected mode is missing.
+        """
         extras_bucket = self.get_param("extras_bucket")
         root_href = self.get_param(
             "root_href", default=PROD_ROOT_HREF, is_required=False

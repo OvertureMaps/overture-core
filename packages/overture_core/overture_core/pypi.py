@@ -18,14 +18,25 @@ from overture_core.urls import mask_url_credentials
 
 
 class HttpDownloader:
+    """Download files over HTTP into a directory, creating it if needed."""
+
     def __init__(self, output_dir: str) -> None:
         self.output_dir = output_dir
         os.makedirs(output_dir, exist_ok=True)
 
     def download_urls(self, urls: list[str]) -> list[str]:
+        """Download each non-blank URL in turn and return the saved paths."""
         return [self.download_url(url) for url in urls if url.strip() != ""]
 
     def download_url(self, url: str) -> str:
+        """Download *url* to a file named after the last segment of its path.
+
+        Returns:
+            Path of the saved file.
+
+        Raises:
+            requests.RequestException: If the request fails or returns an error status.
+        """
         response = requests.get(url, stream=True, timeout=300)
         response.raise_for_status()
         save_path = os.path.join(self.output_dir, os.path.basename(urlparse(url).path))
@@ -37,12 +48,26 @@ class HttpDownloader:
 
 
 class PyPiDownloader:
+    """Download wheels from a CodeArtifact PyPI repository into a directory."""
+
     def __init__(self, pypi_client: CodeArtifactPyPiClient, output_dir: str) -> None:
         self.client = pypi_client
         self.output_dir = output_dir
         os.makedirs(output_dir, exist_ok=True)
 
     def download_packages(self, packages: list[str], python_version: str) -> None:
+        """Download *packages* and their dependencies with one ``pip download`` call.
+
+        Only binary distributions are fetched, and pre-releases are allowed.
+        An empty list does nothing.
+
+        Args:
+            packages: Pip requirement specifiers.
+            python_version: Target Python version passed to pip.
+
+        Raises:
+            subprocess.CalledProcessError: If pip fails.
+        """
         if not packages:
             return
 

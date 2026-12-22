@@ -13,7 +13,18 @@ class TableDropper(Protocol):
     been dropped when *dry_run* is set.
     """
 
-    def __call__(self, bucket: str, base_prefix: str, dry_run: bool) -> list[str]: ...
+    def __call__(self, bucket: str, base_prefix: str, dry_run: bool) -> list[str]:
+        """Drop, or list on a dry run, the tables registered for one bundle.
+
+        Args:
+            bucket: Bucket holding the bundle.
+            base_prefix: Key prefix of the bundle.
+            dry_run: Report the tables without dropping them.
+
+        Returns:
+            Fully qualified table names.
+        """
+        ...
 
 
 @dataclass
@@ -46,6 +57,12 @@ class CleanupReport:
     errors: list[BundleDecision] = field(default_factory=list)
 
     def summary(self) -> dict[str, Any]:
+        """Return the report as counts.
+
+        Returns:
+            The bundle type, dry-run flag, number of entries in each decision
+            list, and ``objects_deleted`` summed over deleted bundles.
+        """
         return {
             "bundle_type": self.bundle_type,
             "dry_run": self.dry_run,

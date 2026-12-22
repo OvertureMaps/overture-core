@@ -78,6 +78,7 @@ class BundleLocation:
 
     @property
     def is_complete(self) -> bool:
+        """Whether every partition of the bundle type is present."""
         return len(self.partitions) == len(self.bundle_type.PARTITION_KEYS)
 
     @property

@@ -132,33 +132,46 @@ class S3BundleStore:
         return self._client
 
     def exists(self, bucket: str, key: str) -> bool:
+        """Return whether an S3 object exists at exactly ``bucket/key``."""
         return s3_object.object_exists(bucket, key, client=self.client)
 
     def last_modified(self, bucket: str, key: str) -> datetime.datetime | None:
+        """Return the S3 last-modified time of the object, or ``None`` if missing."""
         return s3_object.object_last_modified(bucket, key, client=self.client)
 
     def prefix_exists(self, bucket: str, prefix: str) -> bool:
+        """Return whether any S3 key starts with *prefix*."""
         return s3_object.prefix_exists(bucket, prefix, client=self.client)
 
     def list_children(self, bucket: str, prefix: str) -> list[str]:
+        """Return the names of the S3 common prefixes one level under *prefix*."""
         return s3_object.list_common_prefixes(bucket, prefix, client=self.client)
 
     def iter_keys(self, bucket: str, prefix: str) -> Iterator[str]:
+        """Yield every S3 key that starts with *prefix*."""
         return s3_object.iter_keys(bucket, prefix, client=self.client)
 
     def read(self, bucket: str, key: str) -> bytes | None:
+        """Download the object body, or return ``None`` if it doesn't exist."""
         return s3_object.get_object_bytes(bucket, key, client=self.client)
 
     def write(self, bucket: str, key: str, body: bytes = b"") -> None:
+        """Upload *body* to ``bucket/key``, replacing any existing object."""
         s3_object.put_object(bucket, key, body, client=self.client)
 
     def delete(self, bucket: str, key: str) -> None:
+        """Delete the S3 object at ``bucket/key``."""
         s3_object.delete_object(bucket, key, client=self.client)
 
     def delete_prefix(self, bucket: str, prefix: str) -> int:
+        """Delete every S3 object under the directory *prefix* and return the count.
+
+        See `BundleStore.delete_prefix` for the failure cases.
+        """
         return s3_object.delete_prefix(bucket, prefix, client=self.client)
 
     def presigned_url(self, bucket: str, key: str, *, expires_in: int = 3600) -> str:
+        """Return a presigned S3 URL to the object, valid for *expires_in* seconds."""
         return s3_object.presigned_url(
             bucket, key, expires_in=expires_in, client=self.client
         )
@@ -199,18 +212,22 @@ class InMemoryBundleStore:
             )
 
     def exists(self, bucket: str, key: str) -> bool:
+        """Return whether an object is stored at exactly ``bucket/key``."""
         with self._lock:
             return (bucket, key) in self._objects
 
     def last_modified(self, bucket: str, key: str) -> datetime.datetime | None:
+        """Return the object's UTC write stamp, or ``None`` if missing."""
         with self._lock:
             entry = self._objects.get((bucket, key))
         return entry[1] if entry else None
 
     def prefix_exists(self, bucket: str, prefix: str) -> bool:
+        """Return whether any stored key starts with *prefix*."""
         return bool(self._keys(bucket, prefix))
 
     def list_children(self, bucket: str, prefix: str) -> list[str]:
+        """Return the "subdirectory" names one level under *prefix*, in S3 order."""
         names: set[str] = set()
         for key in self._keys(bucket, prefix):
             name, sep, _ = key[len(prefix) :].partition("/")
@@ -219,9 +236,11 @@ class InMemoryBundleStore:
         return sorted(names, key=lambda n: n + "/")
 
     def iter_keys(self, bucket: str, prefix: str) -> Iterator[str]:
+        """Iterate over a sorted snapshot of the keys that start with *prefix*."""
         return iter(self._keys(bucket, prefix))
 
     def read(self, bucket: str, key: str) -> bytes | None:
+        """Return the stored body, or ``None`` if it doesn't exist."""
         with self._lock:
             entry = self._objects.get((bucket, key))
         return entry[0] if entry else None
@@ -246,10 +265,16 @@ class InMemoryBundleStore:
             self._objects[(bucket, key)] = (bytes(body), stamp)
 
     def delete(self, bucket: str, key: str) -> None:
+        """Remove the object; a missing key is not an error."""
         with self._lock:
             self._objects.pop((bucket, key), None)
 
     def delete_prefix(self, bucket: str, prefix: str) -> int:
+        """Remove every object under the directory *prefix* and return the count.
+
+        Raises:
+            ValueError: If *prefix* is empty.
+        """
         prefix = prefix.strip("/")
         if not prefix:
             raise ValueError(
@@ -263,6 +288,7 @@ class InMemoryBundleStore:
         return len(keys)
 
     def presigned_url(self, bucket: str, key: str, *, expires_in: int = 3600) -> str:
+        """Return a placeholder ``memory://`` URL; it grants no access."""
         return f"memory://{bucket}/{quote(key)}?expires_in={expires_in}"
 
 
