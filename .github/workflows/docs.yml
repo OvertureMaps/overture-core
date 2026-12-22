@@ -1,7 +1,7 @@
 # Docs
 #
-# Builds the MkDocs site from every package's docstrings and README, checks
-# every page for accessibility, and publishes main to GitHub Pages at
+# Builds the MkDocs site from every package's docstrings and README, checks one
+# page of each type for accessibility, and publishes main to GitHub Pages at
 # https://labs.overturemaps.org/overture-core/. PRs get the built site as the
 # docs-preview artifact. The repository's Pages source must be "GitHub Actions".
 
