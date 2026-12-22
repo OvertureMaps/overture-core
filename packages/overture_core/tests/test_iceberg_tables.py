@@ -79,6 +79,18 @@ _EXPECTED = [
         "s3tables_catalog.geocoder.geocode_cache",
     ),
     (
+        "geocode_cache_v2",
+        {},
+        "s3tables_catalog.geocoder.geocode_cache_v2",
+        "s3tables_catalog.geocoder.geocode_cache_v2",
+    ),
+    (
+        "geocode_request",
+        {},
+        "s3tables_catalog.geocoder.requests",
+        "s3tables_catalog.geocoder.requests",
+    ),
+    (
         "corpus",
         {"theme": "places", "table_type": "place"},
         "iceberg_catalog.corpus_places.place",
