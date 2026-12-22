@@ -143,6 +143,22 @@ class TestGetPackageVersions:
             sortBy="PUBLISHED_TIME",
         )
 
+    def test_follows_next_token(self, client):
+        mock_boto_client = MagicMock()
+        mock_boto_client.list_package_versions.side_effect = [
+            {"versions": [{"version": "2.0.0"}], "nextToken": "page2"},
+            {"versions": [{"version": "1.0.0"}]},
+        ]
+        with patch(
+            "overture_core.cloud.aws.codeartifact.boto3.client",
+            return_value=mock_boto_client,
+        ):
+            versions = client.get_package_versions("pkg")
+
+        assert versions == [Version("2.0.0"), Version("1.0.0")]
+        second_call = mock_boto_client.list_package_versions.call_args_list[1]
+        assert second_call.kwargs["nextToken"] == "page2"
+
     def test_raises_when_no_versions_found(self, client):
         mock_boto_client = MagicMock()
         mock_boto_client.list_package_versions.return_value = {"versions": []}
@@ -216,6 +232,26 @@ class TestAuthTokenAndUrl:
             client.get_auth_token()
             # Expiration is within the 3600s refresh window, so a second call
             # re-fetches instead of reusing the near-expiry token.
+            client.get_auth_token()
+        assert mock_boto_client.get_authorization_token.call_count == 2
+
+    def test_get_auth_token_honors_expiration_offset(self, client):
+        from datetime import UTC, datetime, timedelta, timezone
+
+        # 30 minutes left, expressed in UTC+5 as botocore does on such a host.
+        expiration = (datetime.now(UTC) + timedelta(minutes=30)).astimezone(
+            timezone(timedelta(hours=5))
+        )
+        mock_boto_client = MagicMock()
+        mock_boto_client.get_authorization_token.return_value = {
+            "authorizationToken": "tok",
+            "expiration": expiration,
+        }
+        with patch(
+            "overture_core.cloud.aws.codeartifact.boto3.client",
+            return_value=mock_boto_client,
+        ):
+            client.get_auth_token()
             client.get_auth_token()
         assert mock_boto_client.get_authorization_token.call_count == 2
 

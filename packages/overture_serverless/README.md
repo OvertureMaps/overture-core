@@ -7,12 +7,7 @@ Base class for portable, framework-agnostic "job" classes, plus the Airflow-faci
 
 Documentation: <https://labs.overturemaps.org/overture-core/overture_serverless/>
 
-It contains:
-
-- `ServerlessPythonJob` — abstract base class your jobs subclass (`execute_job()`), with parameter parsing (`get_param()`) and logging (`log()`). Plain Python, no cloud dependencies — runs identically on any backend or on your laptop.
-- `backends.fargate` — the AWS ECS Fargate backend. Requires the `fargate` extra (`pip install overture-serverless[fargate]`), which pulls in `apache-airflow` and `apache-airflow-providers-amazon`; the base install stays dependency-free since `ServerlessPythonJob` runs inside the job container, not inside Airflow.
-    - `serverless_python_task_group` — an Airflow `TaskGroup` factory that runs a job on AWS ECS Fargate.
-    - `fargate_task_group` — the generic Fargate lifecycle layer `serverless_python_task_group` is built on: register → run → teardown for *any* container image and command, with no pip-install or module-dispatch assumptions.
+The base install has no dependencies, because `ServerlessPythonJob` runs inside the job container. The AWS ECS Fargate backend, `backends.fargate`, needs the `fargate` extra (`pip install 'overture-serverless[fargate]'`), which pulls in `apache-airflow` and `apache-airflow-providers-amazon`.
 
 ## Writing a job
 

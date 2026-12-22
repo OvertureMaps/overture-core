@@ -3,7 +3,7 @@ site_description: API reference for the Overture Maps Foundation's shared Python
 site_url: https://labs.overturemaps.org/overture-core/
 repo_url: https://github.com/OvertureMaps/overture-core
 repo_name: OvertureMaps/overture-core
-copyright: Overture Maps Foundation
+copyright: <a href="https://overturemaps.org">Overture Maps Foundation</a>
 
 # A new package needs an entry here, under `mkdocstrings.paths` and
 # `api-autonav.modules`, a page in docs/ that includes its README, and links in

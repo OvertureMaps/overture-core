@@ -115,12 +115,8 @@ class SparkPlatform(IntEnum):
     @classmethod
     def isRunningInDatabricksNotebook(cls) -> bool:
         """Whether ``__main__`` has the ``dbutils`` object a Databricks notebook injects."""
-        # dbutils is injected into the *notebook's* execution namespace
-        # (__main__ when run through Databricks' REPL), not into whichever
-        # module happens to define this classmethod. A bare `dbutils` name
-        # lookup here only ever resolves against overture_spark's own
-        # globals, so it always raises NameError and always returns False,
-        # even inside a real Databricks notebook.
+        # Databricks injects dbutils into the notebook's namespace (__main__),
+        # so a bare `dbutils` lookup in this module can't see it.
         main = sys.modules.get("__main__")
         return main is not None and hasattr(main, "dbutils")
 
@@ -195,17 +191,18 @@ class SparkSedona:
             sedona_version: Sedona version; if empty, the installed one.
 
         Raises:
-            RuntimeError: If the Spark major version is not 3.
+            RuntimeError: If the Spark major version is not 3 or 4.
         """
         # https://sedona.apache.org/latest-snapshot/setup/install-python/#prepare-sedona-spark-jar
         spark_v = py_spark_version or cls.getPySparkVersion()
         sparkMajorVersion, sparkMinorVersion = spark_v.split(".")[:2]
         sedona_v = sedona_version or cls.getSedonaVersion()
         sedonaMajorVersion, sedonaMinorVersion = sedona_v.split(".")[:2]
-        if sparkMajorVersion != "3":
-            raise RuntimeError("I'm only supporting spark 3")
+        if sparkMajorVersion not in ("3", "4"):
+            raise RuntimeError(f"Unsupported Spark version {spark_v}; expected 3 or 4")
         if (
-            int(sparkMinorVersion) <= 3
+            sparkMajorVersion == "3"
+            and int(sparkMinorVersion) <= 3
             and int(sedonaMajorVersion) == 1
             and int(sedonaMinorVersion) <= 6
         ):
@@ -317,12 +314,14 @@ def getSparkSedonaSession(
         builder = SparkSession.builder.appName(app_name)
         if spark_platform == SparkPlatform.LOCAL:
             hadoopAwsHelper = HadoopAwsInstaller()
+            py_spark_version = SparkSedona.getPySparkVersion()
             jars = (
                 SparkSedona.getSedonaJarPackages(
                     spark_platform=spark_platform,
-                    py_spark_version=SparkSedona.getPySparkVersion(),
+                    py_spark_version=py_spark_version,
                     sedona_version=SparkSedona.getSedonaVersion(),
-                    scala_version="2.12",
+                    # Spark 4 is built for Scala 2.13 only.
+                    scala_version="2.13" if py_spark_version[0] == "4" else "2.12",
                 )
                 + hadoopAwsHelper.install()
                 + extra_packages
@@ -341,7 +340,7 @@ def getSparkSedonaSession(
                 )
             )
         else:  # pragma: no cover - non-local platforms need a real cluster to exercise
-            # sedona jars for other (non-local) spark platforms are configured in SparkSedonaOperator*
+            # Other platforms get the Sedona JARs from their cluster configuration.
             pass
         builder.config("spark.sql.parquet.outputTimestampType", "TIMESTAMP_MICROS")
         for k, v in extra_spark_conf.items():
@@ -358,7 +357,7 @@ def getSparkSedonaSession(
     if is_glue:  # pragma: no cover - needs a real Glue job runtime
         from awsglue.context import GlueContext  # ty: ignore[import-not-found]
 
-        return cast("SparkSession", GlueContext(spark).spark_session)
+        return cast("SparkSession", GlueContext(spark.sparkContext).spark_session)
     return spark
 
 
@@ -379,9 +378,7 @@ class HadoopAwsInstaller:
         # Resolve pyspark's own install location via its module spec instead
         # of site.getsitepackages(), which only looks at the interpreter's
         # site-packages directories and returns nothing outside a venv (e.g.
-        # a system-Python install, or pyspark installed via --user). That
-        # left _getInstalledVersion() unable to find the bundled jars, and
-        # install() silently built an invalid "hadoop-aws:None" coordinate.
+        # a system-Python install, or pyspark installed via --user).
         pyspark_spec = find_spec("pyspark")
         locations = pyspark_spec.submodule_search_locations if pyspark_spec else None
         if locations is not None and len(locations) > 0:

@@ -1,9 +1,7 @@
 """Pure Python UUID generation helpers.
 
 No Spark dependency by design: callers on the Spark side wrap these in an
-`@F.udf`/`@udf` decorator themselves. Centralizes UUID generation that was
-previously hand-rolled ad hoc across several tf-data-platform call sites
-(some via Spark SQL's `uuid()`, some via Python's `uuid` module directly).
+`@F.udf`/`@udf` decorator themselves.
 
 `generate_uuid6`/`generate_uuid7`/`generate_uuid8` wrap `uuid.uuid6`/`uuid7`/
 `uuid8` (RFC 9562), which the standard library only ships starting with

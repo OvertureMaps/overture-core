@@ -81,7 +81,7 @@ class CodeArtifactClient:
             not self.auth_token
             or not self.auth_token_expiration
             or (
-                self.auth_token_expiration.replace(tzinfo=UTC) - datetime.now(UTC)
+                self.auth_token_expiration.astimezone(UTC) - datetime.now(UTC)
             ).total_seconds()
             < 3600
         ):
@@ -159,13 +159,13 @@ class CodeArtifactPyPiClient(CodeArtifactClient):
         return str(version) if version is not None else None
 
     def get_latest_package_version(self, package_name: str) -> str:
-        """Latest available version (may be a prerelease from any branch)."""
+        """Most recently published version (may be a prerelease from any branch)."""
         return str(self.get_package_versions(package_name)[0])
 
     def get_latest_package_using_filter(
         self, package_name: str, cond: Callable[[Version], bool]
     ) -> Version | None:
-        """Latest ``Version`` satisfying ``cond``, or ``None`` if none match."""
+        """Most recently published ``Version`` satisfying ``cond``, or ``None``."""
         versions = self.get_package_versions(package_name)
         for v in versions:
             if cond(v):
@@ -173,19 +173,27 @@ class CodeArtifactPyPiClient(CodeArtifactClient):
         return None
 
     def get_package_versions(self, package_name: str) -> list[Version]:
-        """List all valid ``Version`` objects for ``package_name`` in this repo."""
+        """List valid versions of ``package_name``, most recently published first."""
         client = boto3.client("codeartifact", region_name=self.region_name)
-        response = client.list_package_versions(
-            domain=self.domain,
-            # Pinning domainOwner ensures this always looks up the account
-            # that owns the domain, not the caller's own AWS account.
-            domainOwner=self.domain_owner,
-            repository=self.repository,
-            format="pypi",
-            package=package_name,
-            sortBy="PUBLISHED_TIME",  # descending order
-        )
-        raw_versions = response.get("versions", [])
+        raw_versions = []
+        page: dict[str, str] = {}
+        while True:
+            response = client.list_package_versions(
+                domain=self.domain,
+                # Pinning domainOwner ensures this always looks up the account
+                # that owns the domain, not the caller's own AWS account.
+                domainOwner=self.domain_owner,
+                repository=self.repository,
+                format="pypi",
+                package=package_name,
+                sortBy="PUBLISHED_TIME",  # descending order
+                **page,
+            )
+            raw_versions.extend(response.get("versions", []))
+            token = response.get("nextToken")
+            if not token:
+                break
+            page = {"nextToken": token}
         if not raw_versions:
             raise Exception(f"No versions found for {package_name}")
 

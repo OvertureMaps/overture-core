@@ -3,18 +3,9 @@
 [![PyPI](https://img.shields.io/pypi/v/overture-spark.svg)](https://pypi.org/project/overture-spark/)
 [![Python versions](https://img.shields.io/pypi/pyversions/overture-spark.svg)](https://pypi.org/project/overture-spark/)
 
-Portable, framework-agnostic runtime helpers for Overture's Spark jobs. Moved from `tf-data-platform`'s `overture_spark` module (see [ops-team#535](https://github.com/OvertureMaps/ops-team/issues/535), [ops-team#536](https://github.com/OvertureMaps/ops-team/issues/536)); other `overture_spark` modules follow in later PRs (see [ops-team#532](https://github.com/OvertureMaps/ops-team/issues/532)).
+Portable, framework-agnostic runtime helpers for Overture's Spark jobs.
 
 Documentation: <https://labs.overturemaps.org/overture-core/overture_spark/>
-
-It contains:
-
-- `SparkSedonaJob` (in `job.py`) — cluster-side base class for jobs: platform detection, parameter parsing, logging, and the Sedona `SparkSession` lifecycle. Subclass it and implement `execute_job()`.
-- `bbox` — the field order of the Overture `bbox` struct (`BBOX_FIELDS`, the order GeoParquet 1.1 requires) and `bbox_from_geometry_sql`, the Spark SQL that builds the struct from a Sedona geometry with float32 bounds rounded outward and clamped to WGS84 limits when the input is within them.
-- `test_area` — helpers for a job's optional `test_area` param (a bbox or WKT polygon that scopes a dev/test run to a small region instead of the full planet). The param's contract (parsing and validation) comes from `overture_core.test_area`; this module adds the Spark SQL that filters a DataFrame to the area.
-- `s3` — S3 credentials for Python clients (boto3, PyArrow) that need the same access as Spark's S3A, e.g. on Wherobots, where only S3A gets the storage-integration role. Also `unzip_to_s3`, which extracts a ZIP on S3 to another S3 prefix, streaming each entry (Deflate64 included) in a single pass; it needs `overture-spark[zip]`.
-- `hadoop_fs` — driver-side file operations through Spark's Hadoop FileSystem, so they use S3A's credentials.
-- `plan` — `plan_size` / `assert_plan_size` guards against runaway Spark query plans (see [Guarding plan size](#guarding-plan-size)).
 
 ## Writing a job
 

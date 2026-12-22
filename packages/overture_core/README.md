@@ -1,9 +1,7 @@
 # overture_core
 
-[![PyPI](https://img.shields.io/pypi/v/overture-core?color=4051CC&labelColor=001A39)](https://pypi.org/project/overture-core/)
-[![Python versions](https://img.shields.io/pypi/pyversions/overture-core?color=4051CC&labelColor=001A39)](https://pypi.org/project/overture-core/)
-[![uv](https://img.shields.io/badge/managed%20with-uv-0EC1BD?labelColor=001A39)](https://docs.astral.sh/uv/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-05A5AF?labelColor=001A39)](https://github.com/OvertureMaps/overture-core/blob/main/packages/overture_core/LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/overture-core.svg)](https://pypi.org/project/overture-core/)
+[![Python versions](https://img.shields.io/pypi/pyversions/overture-core.svg)](https://pypi.org/project/overture-core/)
 
 Shared, framework-agnostic business logic for the Overture data platform: helpers and portable job classes built on [`overture-serverless`](https://labs.overturemaps.org/overture-core/overture_serverless/).
 
@@ -34,7 +32,7 @@ Heavier dependencies are optional extras, so consumers on constrained runtimes (
 
 `overture_core.iceberg.tables.toml` is the source of truth for durable Iceberg table metadata. It owns logical table names, catalog and namespace resolution, field names and types, nullability, nested fields, partitioning, and table properties. `overture_core.iceberg.tables` parses and validates that metadata without importing PySpark or an execution engine.
 
-Durable table entries are the registered consumers of this metadata. The registry grows with tables used by core pipeline processes, and domain packages consume those entries instead of duplicating names or schemas. The Violation Store retains only entity-violation row contracts and generic row-check behavior in `overture_core.entity_violations`; Spark-specific schema, DDL, MERGE, and execution behavior belongs in `overture_spark`.
+Durable table entries are the registered consumers of this metadata. The registry grows with tables used by core pipeline processes, and domain packages consume those entries instead of duplicating names or schemas. The Violation Store holds only entity-violation row contracts and generic row-check behavior in `overture_core.entity_violations`; Spark-specific schema, DDL, MERGE, and execution behavior belongs in `overture_spark`.
 
 ## Jobs
 

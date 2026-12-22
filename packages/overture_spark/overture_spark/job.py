@@ -160,7 +160,7 @@ class SparkSedonaJob(ABC):
         self.spark_platform = spark_platform or SparkPlatform.autodetect()
         if isinstance(extra_spark_conf, str):
             try:
-                self.log("Parsing params json")
+                self.log("Parsing extra_spark_conf json")
                 extra_spark_conf_dict = json.loads(extra_spark_conf)
             except Exception as parse_exc:
                 raise Exception(
