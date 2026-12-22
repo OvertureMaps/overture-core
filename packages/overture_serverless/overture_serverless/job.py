@@ -48,8 +48,10 @@ class ServerlessPythonJob(ABC):
 
         Args:
             name: Parameter name.
-            default: Value returned when the parameter is unset.
-            is_required: Raise when the parameter and default are both unset.
+            default: Value used for a missing key, or returned for an unset
+                optional parameter.
+            is_required: Raise if the selected value is unset. Explicit null or
+                blank values raise even when a non-blank default is supplied.
 
         Raises:
             ValueError: If the parameter is required and unset.
