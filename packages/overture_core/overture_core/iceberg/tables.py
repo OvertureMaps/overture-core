@@ -53,6 +53,18 @@ def _is_dev_prefix(value: object) -> TypeGuard[DevPrefix]:
 
 
 class FieldSpec(TypedDict):
+    """Schema of one column or nested struct field.
+
+    Attributes:
+        name: Field name.
+        type: Field type.
+        nullable: Whether the field accepts nulls.
+        fields: Nested field definitions.
+        element_type: Element type of an array.
+        key_type: Key type of a map.
+        value_type: Value type of a map.
+    """
+
     name: str
     type: FieldType
     nullable: bool
@@ -77,6 +89,7 @@ class TableSpec:
 
     @property
     def placeholders(self) -> frozenset[str]:
+        """Placeholder names used in ``database`` and ``table``."""
         return frozenset(
             field
             for part in (self.database, self.table)

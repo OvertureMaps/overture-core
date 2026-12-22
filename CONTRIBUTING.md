@@ -18,6 +18,20 @@ A package needs, at minimum:
 
 That's it: [`.github/workflows/test_python.yml`](.github/workflows/test_python.yml) and [`.github/workflows/publish_packages.yml`](.github/workflows/publish_packages.yml) auto-discover any directory under `packages/` matching that shape, no workflow edits required. [`.github/workflows/lint.yml`](.github/workflows/lint.yml) covers the whole repo through the root `pyproject.toml`'s `ruff` config.
 
+### Documentation
+
+The [docs site](https://labs.overturemaps.org/overture-core/) is built from docstrings and package READMEs, and publishes on merge to `main`. New modules in an existing package appear automatically. A new package needs:
+
+- `docs/my_package.md` containing `{% include-markdown "../packages/my_package/README.md" %}`
+- entries in `mkdocs.yml` under `nav`, `mkdocstrings.handlers.python.paths` and `api-autonav.modules`
+- a link in both `docs/index.md` and `docs/reference/index.md`
+
+README links must be absolute URLs, because the site and PyPI both render READMEs outside the repo. Ruff requires a docstring on every public module, class, method and function outside tests, so new code reaches the API reference documented. Don't list modules in a README: describe each module's scope in its docstring, which the API reference shows. Nested lists need a 4-space indent and a blank line before the first item. Preview from the repo root:
+
+```bash
+uv run --only-group docs mkdocs serve
+```
+
 ### Versioning
 
 There's no `version` field to maintain by hand. Each package uses [`setuptools-scm`](https://setuptools-scm.readthedocs.io/) for dynamic, tag-derived versioning and [python-semantic-release](https://python-semantic-release.readthedocs.io/) to decide *when* and *what* to release from your PR title, see [`PACKAGE_VERSIONING.md`](PACKAGE_VERSIONING.md) for the full flow. **PRs are squash-merged, so the PR title must itself be Conventional Commits** (e.g. `fix: handle empty release list`), that's the line PSR parses, and PSR figures out which package(s) it applies to from which files the commit touched, not from a scope. A new package needs:

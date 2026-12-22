@@ -1,0 +1,74 @@
+/* Overture Maps Foundation brand colors. Teal fails WCAG AA as text on white,
+   so the light scheme limits it to decoration. */
+:root {
+  --omf-navy: #2c2e7f;
+  --omf-teal: #0ec1bd;
+  --omf-blue: #4051cc;
+  --omf-dark: #001a39;
+  --omf-white: #ffffff;
+}
+
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: var(--omf-navy);
+  --md-primary-fg-color--light: var(--omf-blue);
+  --md-primary-fg-color--dark: var(--omf-dark);
+  --md-primary-bg-color: var(--omf-white);
+  --md-primary-bg-color--light: var(--omf-white);
+  --md-accent-fg-color: var(--omf-blue);
+  --md-default-fg-color: var(--omf-dark);
+  --md-typeset-color: var(--omf-dark);
+  --md-typeset-a-color: var(--omf-blue);
+  --omf-heading: var(--omf-navy);
+}
+
+[data-md-color-scheme="slate"] {
+  --omf-heading: var(--omf-white);
+  --md-primary-fg-color: var(--omf-navy);
+  --md-primary-fg-color--light: var(--omf-blue);
+  --md-primary-fg-color--dark: var(--omf-dark);
+  --md-primary-bg-color: var(--omf-white);
+  --md-primary-bg-color--light: var(--omf-white);
+  --md-accent-fg-color: var(--omf-teal);
+  --md-default-bg-color: var(--omf-dark);
+  --md-typeset-a-color: var(--omf-teal);
+  /* Material's syntax colors fall short of AA contrast on dark backgrounds. */
+  --md-code-bg-color: #0a2547;
+  --md-code-hl-color: #4051cc55;
+  --md-code-hl-number-color: #ff9e90;
+  --md-code-hl-special-color: #ff9ec0;
+  --md-code-hl-function-color: #e5a9f0;
+  --md-code-hl-constant-color: #c3b5ff;
+  --md-code-hl-keyword-color: #9db4ff;
+  --md-code-hl-string-color: #7ee2a8;
+}
+
+.md-header,
+.md-tabs {
+  background-color: var(--md-default-bg-color);
+  color: var(--omf-heading);
+}
+
+.md-header {
+  border-bottom: 0.15rem solid var(--omf-teal);
+}
+
+[data-md-color-scheme="default"] .md-search__form {
+  background-color: #f2f3fb;
+}
+
+[data-md-color-scheme="default"] .md-search__form:hover {
+  background-color: #e8eaf8;
+}
+
+.md-search__input,
+.md-search__input::placeholder,
+.md-search__input + .md-search__icon {
+  color: var(--omf-heading);
+}
+
+.md-typeset h1,
+.md-typeset h2,
+.md-typeset h3 {
+  color: var(--omf-heading);
+  font-weight: 700;
+}

@@ -63,10 +63,26 @@ class McapiClient:
         return response.json().get("content", [])
 
     def find_family_id(self, name: str) -> int | None:
+        """Return the ID of the first product family named *name*.
+
+        Returns:
+            The family ID, or ``None`` if nothing matches or the ID is not numeric.
+
+        Raises:
+            requests.RequestException: If the request fails.
+        """
         families = self._get("/families", filter=f"name eq '{name}'")
         return _parse_id(families[0].get("id")) if families else None
 
     def find_product_id(self, family_id: int, name: str) -> int | None:
+        """Return the ID of the first product named *name* in a family.
+
+        Returns:
+            The product ID, or ``None`` if nothing matches or the ID is not numeric.
+
+        Raises:
+            requests.RequestException: If the request fails.
+        """
         products = self._get(
             f"/families/{family_id}/products", filter=f"name eq '{name}'"
         )

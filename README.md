@@ -9,6 +9,8 @@
 
 Shared Python libraries for the Overture data platform: portable job classes and framework-agnostic helpers for cloud, SQL, STAC and third-party APIs.
 
+Documentation: <https://labs.overturemaps.org/overture-core/>
+
 A monorepo of independently versioned, independently published packages. Each directory under [`packages/`](packages) with a `pyproject.toml` and a `tests/` directory is one package.
 
 ## Packages

@@ -19,9 +19,19 @@ from overture_core.stac.catalog import (
 
 
 class LatestRelease(ServerlessPythonJob):
+    """Look up the newest release in a STAC root catalog.
+
+    Attributes:
+        latest_release: Release ID found by the job, or ``None`` before it runs.
+    """
+
     latest_release: str | None = None
 
     def execute_job(self) -> None:
+        """Read the latest release from ``root_href`` and store it on the job.
+
+        The ``root_href`` parameter defaults to the production STAC root.
+        """
         root_href = self.get_param(
             "root_href", default=PROD_ROOT_HREF, is_required=False
         )

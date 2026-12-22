@@ -199,6 +199,7 @@ class BundleDiff:
 
     @classmethod
     def from_dict(cls, resolved: dict[str, Any]) -> Self:
+        """Rebuild an instance from `to_dict` output, ignoring unknown keys."""
         names = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in resolved.items() if k in names})
 

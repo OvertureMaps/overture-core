@@ -140,6 +140,12 @@ class TestGetSparkVersionForSedonaRejectsSpark2(unittest.TestCase):
             SparkSedona.getSparkVersionForSedona("2.4.8", "1.6.1")
 
 
+class TestGetSparkVersionForSedonaSpark4(unittest.TestCase):
+    def testKeepsSpark4Minor(self):
+        self.assertEqual("4.0", SparkSedona.getSparkVersionForSedona("4.0.1", "1.8.0"))
+        self.assertEqual("4.1", SparkSedona.getSparkVersionForSedona("4.1.0", "1.9.0"))
+
+
 class TestGetGeotoolsWrapperVersion(unittest.TestCase):
     def testResolvesByMinorVersion(self):
         self.assertEqual("28.5", SparkSedona.getGeotoolsWrapperVersion("1.7.0"))
@@ -239,6 +245,21 @@ class TestGetSparkSedonaSessionDatabricksNotebook(unittest.TestCase):
             del _main.spark
 
         fake_spark.conf.set.assert_not_called()
+
+
+@pytest.mark.spark
+@needs_spark
+class TestGetSparkSedonaSessionGlue(unittest.TestCase):
+    @patch("sedona.spark.SedonaContext.SedonaContext.create", side_effect=lambda s: s)
+    @patch("pyspark.sql.SparkSession.builder")
+    def testBuildsGlueContextFromSparkContext(self, mock_builder, _mock_sedona):
+        glue = MagicMock()
+        spark = mock_builder.appName.return_value.getOrCreate.return_value
+        with patch.dict(sys.modules, {"awsglue": MagicMock(), "awsglue.context": glue}):
+            result = getSparkSedonaSession(spark_platform=SparkPlatform.GLUE)
+
+        glue.GlueContext.assert_called_once_with(spark.sparkContext)
+        self.assertIs(glue.GlueContext.return_value.spark_session, result)
 
 
 @pytest.mark.spark

@@ -84,6 +84,7 @@ class ContainerImageInfo:
     tags: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the URI, digest and tags as a dict."""
         return asdict(self)
 
 

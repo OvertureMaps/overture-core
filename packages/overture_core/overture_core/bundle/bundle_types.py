@@ -341,18 +341,22 @@ class ThemePromoteBundle(_PublishingBundle):
 
     @property
     def changelog_internal_uri(self) -> str:
+        """URI of the ``changelog_internal`` component."""
         return self.component_uri(CHANGELOG_INTERNAL.name)
 
     @property
     def changelog_internal_prefix(self) -> str:
+        """Key prefix of the ``changelog_internal`` component, without the bucket."""
         return self.component_prefix(CHANGELOG_INTERNAL.name)
 
     @property
     def validation_uri(self) -> str:
+        """URI of the ``validation`` component."""
         return self.component_uri(VALIDATION.name)
 
     @property
     def validation_prefix(self) -> str:
+        """Key prefix of the ``validation`` component, without the bucket."""
         return self.component_prefix(VALIDATION.name)
 
 
@@ -435,10 +439,12 @@ class ReleaseCandidateBundle(_PublishingBundle):
 
     @property
     def registry_uri(self) -> str:
+        """URI of the ``registry`` component."""
         return self.component_uri(REGISTRY.name)
 
     @property
     def registry_prefix(self) -> str:
+        """Key prefix of the ``registry`` component, without the bucket."""
         return self.component_prefix(REGISTRY.name)
 
     def is_released(self) -> bool:

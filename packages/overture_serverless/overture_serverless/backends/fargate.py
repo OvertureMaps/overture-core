@@ -81,7 +81,12 @@ class EcsTaskBuilderLike(Protocol):
     importing that class directly.
     """
 
-    def register(self, task_id: str = ...) -> Any: ...
+    def register(self, task_id: str = ...) -> Any:
+        """Return the operator that registers the task definition.
+
+        Its ``output`` is used as the task definition to run.
+        """
+        ...
 
     def run(
         self,
@@ -90,14 +95,18 @@ class EcsTaskBuilderLike(Protocol):
         awslogs_stream_prefix: str = ...,
         retries: int = ...,
         reattach: bool = ...,
-    ) -> Any: ...
+    ) -> Any:
+        """Return an operator that runs the task with the given overrides."""
+        ...
 
     def teardown(
         self,
         container_name: str,
         run_op: Any | None = ...,
         task_id: str = ...,
-    ) -> list[Any]: ...
+    ) -> list[Any]:
+        """Return the operators that clean up after *run_op*."""
+        ...
 
 
 def _build_fargate_combos() -> set[tuple[str, str]]:
@@ -229,9 +238,11 @@ def fargate_task_group(
             +------+-----------+------------+-----------+---------+
 
             If ``l`` is not enough, pass ``cpu``/``memory`` explicitly.
-        cpu, memory: Escape hatch for exact Fargate CPU units / memory MiB.
-            Must form a valid Fargate combo; validated at parse time.
-            Mutually exclusive with ``size``.
+        cpu: Escape hatch for exact Fargate CPU units. Set together with
+            ``memory``.
+        memory: Escape hatch for exact Fargate memory MiB. Must form a valid
+            Fargate combo with ``cpu``; validated at parse time. Mutually
+            exclusive with ``size``.
         ephemeral_storage_gib: Fargate ephemeral storage in GiB (minimum 21
             when set explicitly, max 200).
         retries: Airflow-level retries on the ECS run task.
@@ -524,9 +535,11 @@ def serverless_python_task_group(
             +------+-----------+------------+-----------+---------+
 
             If ``l`` is not enough, pass ``cpu``/``memory`` explicitly.
-        cpu, memory: Escape hatch for exact Fargate CPU units / memory MiB.
-            Must form a valid Fargate combo; the wrapper validates at parse
-            time. Mutually exclusive with ``size``.
+        cpu: Escape hatch for exact Fargate CPU units. Set together with
+            ``memory``.
+        memory: Escape hatch for exact Fargate memory MiB. Must form a valid
+            Fargate combo with ``cpu``; the wrapper validates at parse time.
+            Mutually exclusive with ``size``.
         ephemeral_storage_gib: Fargate ephemeral storage in GiB (minimum 21
             when set explicitly, max 200).
         retries: Airflow-level retries on the ECS run task.
@@ -544,10 +557,10 @@ def serverless_python_task_group(
         codeartifact_owner: AWS account ID that owns the CodeArtifact domain.
             Required -- there is deliberately no default, so a caller cannot
             silently install from a stale account's index.
-        codeartifact_domain, codeartifact_repo:
-            Other CodeArtifact coordinates. This backend fetches an auth token
-            and assembles a ``PIP_INDEX_URL`` before invoking the runner;
+        codeartifact_domain: CodeArtifact domain. This backend fetches an auth
+            token and assembles a ``PIP_INDEX_URL`` before invoking the runner;
             the container itself is not CodeArtifact-aware.
+        codeartifact_repo: CodeArtifact repository within the domain.
         output_path: Forwarded to ``ecs_task_builder_factory`` so an
             injected builder can record container image provenance; this
             module does not interpret it itself.

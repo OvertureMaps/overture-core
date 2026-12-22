@@ -47,14 +47,17 @@ class SourceFreshness:
 
     @property
     def found(self) -> bool:
+        """Whether a version of the resource was found."""
         return self.version is not None
 
     @property
     def late(self) -> bool:
+        """Whether the age exceeds ``max_age_days``; ``False`` if the age is unknown."""
         return self.age_days is not None and self.age_days > self.max_age_days
 
     @property
     def label(self) -> str:
+        """``provider/resource`` as given in the source spec."""
         return f"{self.provider}/{self.resource}"
 
 

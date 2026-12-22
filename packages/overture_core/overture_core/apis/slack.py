@@ -52,10 +52,15 @@ def escape(text: str) -> str:
 
 
 def mrkdwn(text: str, limit: int = SECTION_MAX_CHARS) -> dict[str, str]:
+    """Build a ``mrkdwn`` text object, clipped to *limit* characters.
+
+    The text is not escaped; pass untrusted text through `escape` first.
+    """
     return {"type": "mrkdwn", "text": clip(text, limit)}
 
 
 def plain_text(text: str, limit: int) -> dict[str, Any]:
+    """Build a ``plain_text`` object with emoji enabled, clipped to *limit* characters."""
     return {"type": "plain_text", "text": clip(text, limit), "emoji": True}
 
 
@@ -65,6 +70,7 @@ def header(text: str) -> Block:
 
 
 def section(text: str, accessory: Block | None = None) -> Block:
+    """Build a mrkdwn section block, optionally with an *accessory* element beside it."""
     block: Block = {"type": "section", "text": mrkdwn(text)}
     if accessory:
         block["accessory"] = accessory
@@ -91,6 +97,7 @@ def context(*texts: str) -> Block:
 
 
 def divider() -> Block:
+    """Build a horizontal rule that separates blocks."""
     return {"type": "divider"}
 
 
