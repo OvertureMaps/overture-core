@@ -50,9 +50,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
 from airflow.providers.amazon.aws.operators.ecs import EcsRunTaskOperator
+from airflow.sdk import TaskGroup, chain
+from airflow.sdk.log import mask_secret
 from typing_extensions import override
-
-from overture_serverless.airflow_compat import TaskGroup, chain, mask_secret
 
 _DEFAULT_ECS_CLUSTER = "overture-python-runner"
 _DEFAULT_LOG_GROUP = "/ecs/overture-python-runner"

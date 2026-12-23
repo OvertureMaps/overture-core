@@ -6,9 +6,9 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from airflow import DAG
-from airflow.operators.empty import EmptyOperator
 from airflow.providers.amazon.aws.operators.ecs import EcsRunTaskOperator
+from airflow.providers.standard.operators.empty import EmptyOperator
+from airflow.sdk import DAG
 
 from overture_serverless.backends.fargate import (
     _CodeArtifactPipIndexUrlEcsOperator,
@@ -593,7 +593,7 @@ def test_reattach_skips_codeartifact_token_fetch(mock_boto_client):
     mock_start.assert_not_called()
 
 
-def test_start_task_logs_job_console_url(caplog):
+def test_start_task_logs_job_console_url(capsys):
     op = _make_run_operator()
     op.cluster = "overture-python-runner"
     with (
@@ -607,11 +607,10 @@ def test_start_task_logs_job_console_url(caplog):
             "authorizationToken": "tok"
         }
         op.arn = "arn:aws:ecs:us-west-2:123456789012:task/overture-python-runner/abc123"
-        with caplog.at_level("INFO"):
-            result = op._start_task()
+        result = op._start_task()
 
     assert result == "started"
-    assert any("Job console" in message for message in caplog.messages)
+    assert "Job console" in capsys.readouterr().out
 
 
 def test_start_task_skips_log_when_no_arn():
