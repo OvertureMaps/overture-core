@@ -201,8 +201,23 @@ def separate_passing_and_failing_rows(
         df = df.drop(*drop_columns)
     for check in checks:
         _require_valid_check(df, check)
-    hit, *flags = _unused_column_names(df, _HIT, len(checks) + 1)
+    hit, *names = _unused_column_names(df, _HIT, 2 * len(checks) + 1)
+    flags, contexts = names[: len(checks)], names[len(checks) :]
     flagged = df.select("*", *[_fails(c).alias(f) for c, f in zip(checks, flags)])
+    # Render each context here, not inside the exploded hit struct. A context
+    # that reads nested fields in a lambda (e.g. names.rules with
+    # map_keys(names.common)) lets Spark 3.5's nested column pruning move those
+    # fields below the explode, where it drops columns read after the struct
+    # (e.g. geometry): "Couldn't find geometry#N in [...]" at execution.
+    flagged = flagged.select(
+        "*",
+        *[
+            F.when(F.col(f), F.to_json(F.expr(c.context)))
+            .otherwise(F.lit(None).cast("string"))
+            .alias(x)
+            for c, f, x in zip(checks, flags, contexts)
+        ],
+    )
     if storage_level is not None:
         flagged = flagged.persist(storage_level)
     violation_name_column = _matching_column_name(df, "violation_name")
@@ -225,11 +240,12 @@ def separate_passing_and_failing_rows(
                 i,
                 c,
                 F.col(f),
+                F.col(x),
                 original_violation_name,
                 original_severity,
                 original_context,
             )
-            for i, (c, f) in enumerate(zip(checks, flags))
+            for i, (c, f, x) in enumerate(zip(checks, flags, contexts))
         ]
     )
     failing = flagged.withColumn(hit, F.explode(hits)).where(F.col(f"{hit}.fails"))
@@ -247,11 +263,11 @@ def separate_passing_and_failing_rows(
         failing,
         "context",
         F.col(f"{hit}.context"),
-    ).drop(*flags)
+    ).drop(*flags, *contexts)
     any_fails = F.lit(False)
     for flag in flags:
         any_fails = any_fails | F.col(flag)
-    passing = flagged.where(~any_fails).drop(*flags)
+    passing = flagged.where(~any_fails).drop(*flags, *contexts)
     if storage_level is not None:
         setattr(passing, "_overture_row_check_cache", flagged)
         setattr(failing, "_overture_row_check_cache", flagged)
@@ -279,6 +295,7 @@ def _hit(
     index: int,
     check: RowCheck,
     fails: "Column",
+    context: "Column",
     original_violation_name: "Column",
     original_severity: "Column",
     original_context: "Column",
@@ -291,12 +308,7 @@ def _hit(
         F.lit(index).alias("index"),
         F.lit(check.name).alias("violation_name"),
         F.lit(check.severity).alias("severity"),
-        F.when(
-            fails,
-            F.to_json(F.expr(check.context)),
-        )
-        .otherwise(F.lit(None).cast("string"))
-        .alias("context"),
+        context.alias("context"),
         original_violation_name.alias("original_violation_name"),
         original_severity.alias("original_severity"),
         original_context.alias("original_context"),

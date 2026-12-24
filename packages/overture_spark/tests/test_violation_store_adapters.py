@@ -949,6 +949,45 @@ def test_scratch_hit_collision_survives_partition_writing(spark, tmp_path):
 
 @pytest.mark.spark
 @needs_spark
+def test_partition_writing_keeps_columns_after_a_struct_a_check_reads(spark, tmp_path):
+    # The check reads two fields of `names` inside a lambda, in both fails_when
+    # and context, and `geometry` comes after `names`. Rendering that context in
+    # the exploded struct let nested column pruning drop `geometry`, failing the
+    # write with "Couldn't find geometry#N".
+    df = spark.createDataFrame(
+        [
+            (
+                "1",
+                {
+                    "primary": "A",
+                    "common": {"en": "B"},
+                    "rules": [{"language": "fr", "value": "C"}],
+                },
+                bytearray(b"\x01"),
+            )
+        ],
+        # `primary` and `value` go unread, so Spark has nested fields to prune.
+        "id string, names struct<primary: string, common: map<string, string>, "
+        "rules: array<struct<language: string, value: string>>>, geometry binary",
+    )
+    unlisted = (
+        "exists(names.rules, r -> "
+        "NOT array_contains(map_keys(names.common), r.language))"
+    )
+    check = RowCheck(
+        "c", unlisted, context=f"map('unlisted', CAST({unlisted} AS string))"
+    )
+    entity = ViolatingEntityIdentifier(dataset="'d'", id="id", version="'v'")
+    _, failing = separate_passing_and_failing_rows(df, [check])
+    write_violation_partitions(failing, (check,), str(tmp_path), entity)
+    rows = spark.read.parquet(f"{tmp_path}/violation_name=c/").collect()
+    assert [(row.id, bytes(row.geometry), row.context) for row in rows] == [
+        ("1", b"\x01", '{"unlisted":"true"}')
+    ]
+
+
+@pytest.mark.spark
+@needs_spark
 def test_row_separation_requires_checks_and_rejects_invalid_checks(spark):
     df = spark.createDataFrame([(1,)], "id int")
     with pytest.raises(ValueError, match="at least one RowCheck"):
