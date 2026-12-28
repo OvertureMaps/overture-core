@@ -50,9 +50,8 @@ Issues = "https://github.com/OvertureMaps/overture-core/issues"
 
 [project.optional-dependencies]
 # overture-stac pulls in stac-geoparquet>=0.7.0, which floors pyarrow>=16.
-# Keeping it out of the base dependencies lets consumers who only need the
-# cloud/iceberg/versioning/aws/s3 modules stay on older pyarrow pins (e.g.
-# pyarrow==14.0.2 for Airflow 2.11 compat).
+# Keeping it out of the base dependencies lets consumers who don't need STAC
+# use environments constrained to older pyarrow versions.
 stac = [
     "overture-stac",
 ]
