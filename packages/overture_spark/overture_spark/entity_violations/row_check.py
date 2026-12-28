@@ -204,11 +204,6 @@ def separate_passing_and_failing_rows(
     hit, *names = _unused_column_names(df, _HIT, 2 * len(checks) + 1)
     flags, contexts = names[: len(checks)], names[len(checks) :]
     flagged = df.select("*", *[_fails(c).alias(f) for c, f in zip(checks, flags)])
-    # Render each context here, not inside the exploded hit struct. A context
-    # that reads nested fields in a lambda (e.g. names.rules with
-    # map_keys(names.common)) lets Spark 3.5's nested column pruning move those
-    # fields below the explode, where it drops columns read after the struct
-    # (e.g. geometry): "Couldn't find geometry#N in [...]" at execution.
     flagged = flagged.select(
         "*",
         *[

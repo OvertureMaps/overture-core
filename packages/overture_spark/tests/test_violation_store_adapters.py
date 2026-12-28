@@ -950,10 +950,6 @@ def test_scratch_hit_collision_survives_partition_writing(spark, tmp_path):
 @pytest.mark.spark
 @needs_spark
 def test_partition_writing_keeps_columns_after_a_struct_a_check_reads(spark, tmp_path):
-    # The check reads two fields of `names` inside a lambda, in both fails_when
-    # and context, and `geometry` comes after `names`. Rendering that context in
-    # the exploded struct let nested column pruning drop `geometry`, failing the
-    # write with "Couldn't find geometry#N".
     df = spark.createDataFrame(
         [
             (
