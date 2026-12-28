@@ -7,14 +7,14 @@ requires-python = ">=3.11"
 package = false
 
 [dependency-groups]
-dev = ["ruff==0.17.7", "ty==1.4.0"]
+dev = ["ruff==0.17.8", "ty==1.5.0"]
 # Builds the API docs site (see mkdocs.yml).
 docs = [
     { include-group = "dev" },  # mkdocstrings formats signatures with ruff
     "mkdocs==1.6.1",
     "mkdocs-api-autonav==0.4.0",
     "mkdocs-include-markdown-plugin==7.3.2",
-    "mkdocs-material==9.8.2",
+    "mkdocs-material==9.8.3",
     "mkdocstrings==1.0.8",
     "mkdocstrings-python==2.0.11",
 ]
