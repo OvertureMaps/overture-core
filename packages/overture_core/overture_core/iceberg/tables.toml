@@ -125,6 +125,29 @@ database = "geocoder"
 table = "requests"
 dev_prefix = "none"
 
+# One table per deployment environment, shared across developer namespaces.
+# Every column is nullable, as in the live tables; writers enforce required ones.
+[tables.pipeline_metrics]
+catalog = "s3tables_catalog"
+database = "pipeline_metrics"
+table = "{environment}_pipeline_metrics"
+dev_prefix = "none"
+fields = [
+    { name = "metric_id", type = "string", nullable = true },
+    { name = "stage", type = "string", nullable = true },
+    { name = "value", type = "double", nullable = true },
+    { name = "timestamp", type = "timestamp", nullable = true },
+    { name = "snapshot", type = "string", nullable = true },
+    { name = "theme", type = "string", nullable = true },
+    { name = "type", type = "string", nullable = true },
+    { name = "location_id", type = "string", nullable = true },
+    { name = "primary_partition", type = "string", nullable = true },
+    { name = "sub_partition", type = "string", nullable = true },
+    { name = "metadata", type = "string", nullable = true },
+    { name = "baseline_snapshot", type = "string", nullable = true },
+]
+partition_by = ["stage", "metric_id", "snapshot"]
+
 [tables.corpus]
 catalog = "iceberg_catalog"
 database = "corpus_{theme}"

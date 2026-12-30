@@ -1,8 +1,7 @@
 """Unit tests for the Iceberg table registry and resolver.
 
-``_EXPECTED`` holds the identifiers tf-data-platform's ``airflow/dags/src/iceberg.py``
-getters returned before they moved here, one row per getter, for the production
-namespace and a developer namespace.
+``_EXPECTED`` holds the identifiers callers built before each table was registered,
+one row per table, for the production namespace and a developer namespace.
 """
 
 import pytest
@@ -89,6 +88,12 @@ _EXPECTED = [
         {},
         "s3tables_catalog.geocoder.requests",
         "s3tables_catalog.geocoder.requests",
+    ),
+    (
+        "pipeline_metrics",
+        {"environment": "prod"},
+        "s3tables_catalog.pipeline_metrics.prod_pipeline_metrics",
+        "s3tables_catalog.pipeline_metrics.prod_pipeline_metrics",
     ),
     (
         "corpus",
