@@ -7,3 +7,4 @@ Documentation for the Overture Maps Foundation's shared Python libraries. The [A
 - [overture_core](overture_core.md): helpers and portable job classes.
 - [overture_serverless](overture_serverless.md): base classes for serverless jobs.
 - [overture_spark](overture_spark.md): Spark job runtime helpers.
+- [overture_telemetry](overture_telemetry.md): pipeline metrics recording.

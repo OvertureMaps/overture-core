@@ -20,6 +20,7 @@ A monorepo of independently versioned, independently published packages. Each di
 | [`overture_core`](packages/overture_core) | Shared, framework-agnostic business logic: helpers and portable job classes. | [![PyPI](https://img.shields.io/pypi/v/overture-core?color=4051CC&labelColor=001A39)](https://pypi.org/project/overture-core/) |
 | [`overture_serverless`](packages/overture_serverless) | Base classes for portable, framework-agnostic serverless jobs. | [![PyPI](https://img.shields.io/pypi/v/overture-serverless?color=4051CC&labelColor=001A39)](https://pypi.org/project/overture-serverless/) |
 | [`overture_spark`](packages/overture_spark) | Portable, framework-agnostic Spark job runtime helpers. | [![PyPI](https://img.shields.io/pypi/v/overture-spark?color=4051CC&labelColor=001A39)](https://pypi.org/project/overture-spark/) |
+| [`overture_telemetry`](packages/overture_telemetry) | Pipeline metrics recording for Spark jobs. | [![PyPI](https://img.shields.io/pypi/v/overture-telemetry?color=4051CC&labelColor=001A39)](https://pypi.org/project/overture-telemetry/) |
 
 ```mermaid
 %%{init: {"theme": "dark", "flowchart": {"padding": 14}, "themeVariables": {"fontSize": "14px", "fontFamily": "Montserrat, Arial, sans-serif", "mainBkg": "#001A39", "nodeBorder": "#0EC1BD", "lineColor": "#4051CC", "clusterBkg": "#14205A", "clusterBorder": "#4051CC", "primaryTextColor": "#FFFFFF", "edgeLabelBackground": "#001A39"}}}%%
@@ -27,6 +28,8 @@ flowchart LR
     classDef default rx:8,ry:8,stroke-width:0.75px
     C[overture_core] -->|depends on| S[overture_serverless]
     P[overture_spark]
+    T[overture_telemetry] -->|depends on| P
+    T -->|depends on| C
 ```
 
 ## What lives here (and what doesn't)
