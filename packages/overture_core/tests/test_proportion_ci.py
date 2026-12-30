@@ -47,6 +47,12 @@ def test_p_one() -> None:
     assert ci.ci_high == 1.0
 
 
+@pytest.mark.parametrize("z", [-1.96, float("nan")])
+def test_negative_z_raises(z: float) -> None:
+    with pytest.raises(ValueError, match="need z >= 0"):
+        wilson_interval(80, 100, z=z)
+
+
 @pytest.mark.parametrize("m, n", [(5, 3), (-1, 3), (1, 0), (-1, 0), (0, -1)])
 def test_successes_out_of_range_raises(m: int, n: int) -> None:
     with pytest.raises(ValueError):

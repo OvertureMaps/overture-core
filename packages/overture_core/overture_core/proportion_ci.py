@@ -38,8 +38,12 @@ def wilson_interval(successes: int, n: int, z: float = Z_95) -> ProportionCI:
         Observed rate, standard error, lower bound, and upper bound.
 
     Raises:
-        ValueError: If the counts are negative or successes exceeds n.
+        ValueError: If the counts are negative, successes exceeds n, or z is
+            negative.
     """
+    # A negative z would swap the bounds. `not >=` also rejects NaN.
+    if not z >= 0:
+        raise ValueError(f"need z >= 0, got z={z}")
     if n < 0 or not 0 <= successes <= n:
         raise ValueError(f"need 0 <= successes <= n, got successes={successes}, n={n}")
     if n == 0:

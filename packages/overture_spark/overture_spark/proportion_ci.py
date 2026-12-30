@@ -28,15 +28,21 @@ def wilson_interval(
         zero or either count is NULL.
 
     Raises:
+        ValueError: If ``z`` is negative.
         pyspark.errors.PySparkException: When an action evaluates a row with
             negative counts or ``successes`` above ``n``.
     """
+    # A negative z would swap the bounds. `not >=` also rejects NaN.
+    if not z >= 0:
+        raise ValueError(f"need z >= 0, got z={z}")
+
     from pyspark.sql import functions as F
 
-    m = F.col(successes) if isinstance(successes, str) else successes
-    total = F.col(n) if isinstance(n, str) else n
-    # Doubles keep total * total from overflowing a long.
-    m, total = m.cast("double"), total.cast("double")
+    successes_col = F.col(successes) if isinstance(successes, str) else successes
+    n_col = F.col(n) if isinstance(n, str) else n
+    # Doubles keep total * total from overflowing a long. Counts are compared
+    # before the cast, which rounds integers above 2**53.
+    m, total = successes_col.cast("double"), n_col.cast("double")
 
     p = m / total
     z2 = z * z
@@ -46,15 +52,22 @@ def wilson_interval(
     values = (
         p,
         F.sqrt(p * (1 - p) / total),
-        F.when(m == 0, 0.0).otherwise(F.greatest(F.lit(0.0), center - half)),
-        F.when(m == total, 1.0).otherwise(F.least(F.lit(1.0), center + half)),
+        F.when(successes_col == 0, 0.0).otherwise(
+            F.greatest(F.lit(0.0), center - half)
+        ),
+        F.when(successes_col == n_col, 1.0).otherwise(
+            F.least(F.lit(1.0), center + half)
+        ),
     )
 
-    invalid = (total < 0) | (m < 0) | (m > total)
+    invalid = (n_col < 0) | (successes_col < 0) | (successes_col > n_col)
     # greatest and least skip NULLs, so a NULL count has to be excluded here.
-    defined = (total > 0) & F.isnotnull(m)
+    # F.isnotnull needs Spark 3.5; ty misreads the stub of the Column method.
+    defined = (n_col > 0) & successes_col.isNotNull()  # ty: ignore[missing-argument]
     error = F.raise_error(
-        F.format_string("need 0 <= successes <= n, got successes=%s, n=%s", m, total)
+        F.format_string(
+            "need 0 <= successes <= n, got successes=%s, n=%s", successes_col, n_col
+        )
     )
     return F.when(invalid, error).otherwise(
         F.struct(

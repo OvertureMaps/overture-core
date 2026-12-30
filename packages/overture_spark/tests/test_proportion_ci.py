@@ -50,6 +50,11 @@ def test_matches_core_helper(spark, z):
             assert row.ci.ci_high == 1.0
 
 
+def test_negative_z_raises(spark):
+    with pytest.raises(ValueError, match="need z >= 0"):
+        wilson_interval("m", "n", z=-1.96)
+
+
 def test_null_count_gives_null_values(spark):
     df = spark.createDataFrame([(None, 10), (1, None)], "m long, n long")
 
@@ -58,7 +63,11 @@ def test_null_count_gives_null_values(spark):
     assert [tuple(row.ci) for row in rows] == [(None,) * 4] * 2
 
 
-@pytest.mark.parametrize("m, n", [(5, 3), (-1, 3), (0, -1)])
+@pytest.mark.parametrize(
+    # The last pair is equal once cast to double.
+    "m, n",
+    [(5, 3), (-1, 3), (0, -1), (2**53 + 1, 2**53)],
+)
 def test_successes_out_of_range_raises(spark, m, n):
     df = spark.createDataFrame([(m, n)], "m long, n long")
 
