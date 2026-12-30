@@ -48,7 +48,7 @@ collect = serverless_python_task_group(
     group_id="collection_job",
     module_name="overture_addresses.collect",
     class_name="CollectionJob",
-    python_packages="overture-addresses",
+    python_packages="overture-addresses==1.2.3",
     task_role_arn=my_resolved_role_arn,  # e.g. via STS in your own DAG code
     network_config=my_ecs_network_config,  # ECS `networkConfiguration` dict
     image_uri=my_resolved_runner_image_uri,  # e.g. from your own ECR-URI builder
@@ -58,6 +58,55 @@ collect = serverless_python_task_group(
 ```
 
 See the `serverless_python_task_group` docstring for the full parameter list (sizing presets, CodeArtifact coordinates, retries, etc.).
+
+## Running a console script on Fargate
+
+`runner-python` 1.2.0 and later can run a script your package already installs, with no job class. Pass `cli_entrypoint` and `cli_args` in place of `module_name` and `class_name`, and pin every requirement with `==`:
+
+```python
+stats = serverless_python_task_group(
+    group_id="stats",
+    cli_entrypoint="placeeval",
+    cli_args=["stats", "generate"],  # without the script name
+    python_packages="overture-evals=={{ params.evals_version }}",
+    task_role_arn=my_resolved_role_arn,
+    network_config=my_ecs_network_config,
+    image_uri=my_resolved_runner_python_image_uri,
+    codeartifact_owner="123456789012",
+    ecs_task_builder_factory=MyEcsTaskBuilder,
+)
+```
+
+An empty or unpinned `python_packages` fails the run task before an ECS task starts.
+
+To run several commands on one task definition, use `PythonCliRunTaskOperator` as your builder's run operator. It takes the `EcsRunTaskOperator` arguments plus the runner's, and each run passes its arguments in the `command` override, which is templated and can come from XCom:
+
+```python
+from functools import partial
+
+from overture_serverless.backends.fargate import PythonCliRunTaskOperator
+
+run_operator = partial(
+    PythonCliRunTaskOperator,
+    cli_entrypoint="placeeval",
+    python_packages="overture-evals=={{ params.evals_version }}",
+    codeartifact_owner="123456789012",
+    target_container_name="placeeval",
+)
+
+run_stats = run_operator(
+    task_id="stats",
+    cluster="my-cluster",
+    task_definition=str(register.output),
+    launch_type="FARGATE",
+    network_configuration=my_ecs_network_config,
+    overrides={
+        "containerOverrides": [
+            {"name": "placeeval", "command": resolve_args.output},
+        ]
+    },
+)
+```
 
 ## Launching any container on Fargate
 

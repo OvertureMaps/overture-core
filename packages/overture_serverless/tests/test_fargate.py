@@ -11,6 +11,8 @@ from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.sdk import DAG
 
 from overture_serverless.backends.fargate import (
+    AirflowFailException,
+    PythonCliRunTaskOperator,
     _CodeArtifactPipIndexUrlEcsOperator,
     _resolve_cpu_memory,
     fargate_task_group,
@@ -427,6 +429,136 @@ def test_python_flavor_reattach_defaults_to_true_on_codeartifact_operator():
 def test_python_flavor_reattach_can_be_disabled():
     run = _run_operator_of(_build_task_group(reattach=False))
     assert run.reattach is False
+
+
+def _make_cli_operator(
+    python_packages: str = "overture-evals==1.2.3",
+    command: list[Any] | None = None,
+    **overrides,
+) -> PythonCliRunTaskOperator:
+    kwargs: dict[str, Any] = dict(
+        task_id="run",
+        cli_entrypoint="placeeval",
+        python_packages=python_packages,
+        cluster="c",
+        task_definition="td",
+        overrides={
+            "containerOverrides": [
+                {"name": "runner", "command": command or ["stats"]},
+            ]
+        },
+        codeartifact_owner="123456789012",
+    )
+    kwargs.update(overrides)
+    with DAG(dag_id="test_dag_cli", start_date=datetime(2024, 1, 1), schedule=None):
+        return PythonCliRunTaskOperator(**kwargs)
+
+
+@patch("boto3.client")
+def test_cli_operator_sets_runner_env_and_stringifies_command(mock_boto_client):
+    mock_boto_client.return_value.get_authorization_token.return_value = {
+        "authorizationToken": "tok"
+    }
+    op = _make_cli_operator(
+        " overture-evals[gtp]==1.2.3  pyarrow==17.0.0\n",
+        command=["gtp", "--limit", 5, "--dry-run", True, {"a": 1}],
+    )
+    with patch.object(EcsRunTaskOperator, "_start_task"):
+        op._start_task()
+        op._start_task()  # a retry must not duplicate entries
+
+    [container] = op.overrides["containerOverrides"]
+    env = [(e["name"], e["value"]) for e in container["environment"]]
+    assert [name for name, _ in env] == [
+        "CLI_ENTRYPOINT",
+        "PYTHON_PACKAGES",
+        "PIP_INDEX_URL",
+    ]
+    assert env[0][1] == "placeeval"
+    assert env[1][1] == "overture-evals[gtp]==1.2.3 pyarrow==17.0.0"
+    assert container["command"] == [
+        "gtp",
+        "--limit",
+        "5",
+        "--dry-run",
+        "True",
+        '{"a": 1}',
+    ]
+
+
+@pytest.mark.parametrize(
+    "python_packages",
+    [
+        "",
+        "  ",
+        None,
+        "overture-evals",
+        "overture-evals>=1.0",
+        "overture-evals==1.*",
+        "overture-evals==",
+        "overture-evals==None",
+        "overture-evals==1.0.0 pyarrow",
+    ],
+)
+def test_cli_operator_rejects_unpinned_packages_before_launch(python_packages):
+    op = _make_cli_operator(python_packages)
+    with patch.object(EcsRunTaskOperator, "execute") as launch:
+        with pytest.raises(AirflowFailException, match="exact pins"):
+            op.execute(context={})
+    launch.assert_not_called()
+
+
+def test_cli_operator_renders_python_packages_and_xcom_style_command():
+    op = _make_cli_operator(
+        "overture-evals=={{ params.version }}", command=["{{ params.step }}"]
+    )
+    op.render_template_fields({"params": {"version": "1.2.3", "step": "stats"}})
+    assert op.python_packages == "overture-evals==1.2.3"
+    assert op.overrides["containerOverrides"][0]["command"] == ["stats"]
+
+
+@pytest.mark.parametrize("entrypoint", ["", "placeeval stats", "/bin/sh", "-x"])
+def test_cli_operator_rejects_entrypoint_that_is_not_a_script_name(entrypoint):
+    with pytest.raises(ValueError, match="console script name"):
+        _make_cli_operator(cli_entrypoint=entrypoint)
+
+
+def test_cli_task_group_runs_console_script():
+    tg = _build_task_group(
+        module_name=None,
+        class_name=None,
+        cli_entrypoint="placeeval",
+        cli_args=["stats", "generate"],
+    )
+    run = _run_operator_of(tg)
+    (builder,) = _FakeEcsTaskBuilder.instances
+    assert isinstance(run, PythonCliRunTaskOperator)
+    assert run.cli_entrypoint == "placeeval"
+    assert run.python_packages == "overture-addresses==1.0.0"
+    assert run.overrides == {
+        "containerOverrides": [{"name": "runner", "command": ["stats", "generate"]}]
+    }
+    assert builder.kwargs["family"] == "serverless-python-placeeval"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"module_name": None},
+        {"class_name": None},
+        {"cli_args": ["x"]},
+        {"cli_entrypoint": "placeeval"},
+        {
+            "module_name": None,
+            "class_name": None,
+            "cli_entrypoint": "placeeval",
+            "parameters": '{"a": 1}',
+        },
+    ],
+)
+def test_task_group_rejects_mixed_or_incomplete_dispatch_modes(overrides):
+    with pytest.raises(ValueError, match="cli_entrypoint"):
+        _build_task_group(**overrides)
 
 
 def _make_run_operator(**overrides) -> _CodeArtifactPipIndexUrlEcsOperator:
