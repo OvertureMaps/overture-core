@@ -51,7 +51,7 @@ emitter.record(
 emitter.record_dataframe(metrics_df)
 ```
 
-`record_dataframe()` validates the schema, enriches missing columns (stage, snapshot, timestamp) from the emitter context, and writes each `metric_id` to its own partition path.
+`record_dataframe()` validates the schema, enriches missing columns (stage, snapshot, timestamp) from the emitter context, and writes each `(stage, metric_id, snapshot)` found in the rows separately. Rows that carry their own `stage` or `snapshot` replace that partition, not the emitter's.
 
 ## MetricRecord schema
 

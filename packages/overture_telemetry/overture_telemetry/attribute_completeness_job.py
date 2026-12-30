@@ -117,7 +117,7 @@ class AttributeCompletenessJob(SparkSedonaJob):
 
         # Read previous metrics for diff computation
         previous_completeness = self._read_previous_completeness(
-            stage, metric_id, dataset, snapshot
+            stage, metric_id, dataset, data_type, snapshot
         )
         diffs = compute_diff(current_completeness, previous_completeness)
 
@@ -182,7 +182,12 @@ class AttributeCompletenessJob(SparkSedonaJob):
             self.log(f"Failed to emit attribute completeness metrics: {e}")
 
     def _read_previous_completeness(
-        self, stage: str, metric_id: str, dataset: str, current_snapshot: str
+        self,
+        stage: str,
+        metric_id: str,
+        dataset: str,
+        data_type: str,
+        current_snapshot: str,
     ) -> dict[str, float] | None:
         """Read the most recent previous completeness metrics from the Iceberg table.
 
@@ -204,11 +209,13 @@ class AttributeCompletenessJob(SparkSedonaJob):
             prev_rows = self.spark.sql(
                 f"SELECT sub_partition, value, snapshot FROM {table} WHERE "
                 "stage = :stage AND metric_id = :metric_id "
-                "AND primary_partition = :dataset AND snapshot < :current_snapshot",
+                "AND primary_partition = :dataset AND type = :data_type "
+                "AND snapshot < :current_snapshot",
                 args={
                     "stage": stage,
                     "metric_id": metric_id,
                     "dataset": dataset,
+                    "data_type": data_type,
                     "current_snapshot": current_snapshot,
                 },
             ).collect()

@@ -183,7 +183,7 @@ class TelemetryEmitter:
         """Write a DataFrame of MetricRecords.
 
         Validates the schema, enriches missing columns, and writes each
-        metric_id to its own partition path.
+        (stage, metric_id, snapshot) found in the rows separately.
 
         If the DataFrame is missing 'stage' or 'snapshot' columns, they are
         added from the emitter's context. This supports migration from existing
@@ -198,9 +198,9 @@ class TelemetryEmitter:
                 after enrichment.
         """
         from pyspark import StorageLevel
-        from pyspark.sql.functions import col
+        from pyspark.sql.functions import coalesce, col, lit
 
-        # Persist before the per-metric write loop: each metric_id triggers a
+        # Persist before the per-metric write loop: each key triggers a
         # separate writer.write() action, and without caching the upstream
         # lineage (e.g. metric calculations over a large baseline) would be
         # recomputed once per metric. With ~30 metrics and a multi-million-row
@@ -209,27 +209,38 @@ class TelemetryEmitter:
         try:
             metric_record.validate_dataframe(enriched_df)
 
-            # Get distinct metric_ids and write each to its own partition path
-            metric_ids = [
-                row.metric_id
-                for row in enriched_df.select("metric_id").distinct().collect()
-            ]
-
-            logger.info(
-                f"Writing {len(metric_ids)} metric(s) for snapshot={self.snapshot}"
+            # The write replaces one (stage, metric_id, snapshot), so take
+            # the keys from the rows. Null stage/snapshot rows go with the
+            # emitter's own key, or a filter on the key would drop them.
+            stage_key = coalesce(col("stage"), lit(self.stage))
+            snapshot_key = coalesce(col("snapshot"), lit(self.snapshot))
+            keys = (
+                enriched_df.select(
+                    stage_key.alias("stage"),
+                    "metric_id",
+                    snapshot_key.alias("snapshot"),
+                )
+                .distinct()
+                .collect()
             )
 
+            logger.info(f"Writing {len(keys)} metric key(s)")
+
             # Bundle first, so an Iceberg failure doesn't cost the bundle
-            if self._bundle_writer is not None and metric_ids:
+            if self._bundle_writer is not None and keys:
                 self._bundle_writer.write_all(enriched_df)
             if self.writer is not None:
-                for metric_id in metric_ids:
+                for key in keys:
                     self.writer.write(
                         self.spark,
-                        enriched_df.filter(col("metric_id") == metric_id),
-                        self.stage,
-                        metric_id,
-                        self.snapshot,
+                        enriched_df.filter(
+                            (stage_key == key.stage)
+                            & (col("metric_id") == key.metric_id)
+                            & (snapshot_key == key.snapshot)
+                        ),
+                        key.stage,
+                        key.metric_id,
+                        key.snapshot,
                     )
         finally:
             enriched_df.unpersist()

@@ -278,6 +278,31 @@ class TestRecordDataframe:
         metric_a_write = next(w for w in writer.writes if w["metric_id"] == "MetricA")
         assert metric_a_write["count"] == 2
 
+    def test_record_dataframe_writes_each_key_in_the_rows(self, spark: SparkSession):
+        """Overwrite keys follow the rows; null keys go with the emitter's."""
+        writer = MockWriter()
+        emitter = TelemetryEmitter(
+            spark=spark, stage="feed_ingest", snapshot="snap-a", writer=writer
+        )
+        df = spark.createDataFrame(
+            [
+                ("M", 1.0, "feed_ingest", "snap-a"),
+                ("M", 2.0, None, None),
+                ("M", 3.0, "matching", "snap-b"),
+            ],
+            "metric_id string, value double, stage string, snapshot string",
+        )
+
+        emitter.record_dataframe(df)
+
+        assert {
+            (w["stage"], w["snapshot"]): sorted(r.value for r in w["rows"])
+            for w in writer.writes
+        } == {
+            ("feed_ingest", "snap-a"): [1.0, 2.0],
+            ("matching", "snap-b"): [3.0],
+        }
+
     def test_record_dataframe_enriches_missing_stage(self, spark: SparkSession):
         writer = MockWriter()
         emitter = TelemetryEmitter(

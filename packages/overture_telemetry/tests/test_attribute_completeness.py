@@ -92,7 +92,11 @@ class TestReadPreviousCompleteness:
         job = self._job_with_spark(spark)
 
         result = job._read_previous_completeness(
-            "feed_ingest", "IngestAttributeCompleteness", "meta-places", "snap-2"
+            "feed_ingest",
+            "IngestAttributeCompleteness",
+            "meta-places",
+            "place",
+            "snap-2",
         )
 
         assert result is None
@@ -104,10 +108,13 @@ class TestReadPreviousCompleteness:
         # Only strictly-older snapshots are candidates.
         assert "snapshot < :current_snapshot" in sql
         assert "snapshot != :current_snapshot" not in sql
+        # A dataset can hold several types; each diffs against its own history.
+        assert "type = :data_type" in sql
         assert kwargs["args"] == {
             "stage": "feed_ingest",
             "metric_id": "IngestAttributeCompleteness",
             "dataset": "meta-places",
+            "data_type": "place",
             "current_snapshot": "snap-2",
         }
 
@@ -122,7 +129,11 @@ class TestReadPreviousCompleteness:
         job = self._job_with_spark(spark)
 
         result = job._read_previous_completeness(
-            "feed_ingest", "IngestAttributeCompleteness", "meta-places", "snap-3"
+            "feed_ingest",
+            "IngestAttributeCompleteness",
+            "meta-places",
+            "place",
+            "snap-3",
         )
 
         assert job._previous_snapshot == "snap-2"
@@ -134,7 +145,9 @@ class TestReadPreviousCompleteness:
         job = self._job_with_spark(spark)
 
         with pytest.raises(ValueError, match="spark.overture.metrics.environment"):
-            job._read_previous_completeness("feed_ingest", "M", "meta-places", "s")
+            job._read_previous_completeness(
+                "feed_ingest", "M", "meta-places", "place", "s"
+            )
 
     def test_query_failure_is_logged_and_returns_none(self):
         spark = MagicMock()
@@ -143,7 +156,9 @@ class TestReadPreviousCompleteness:
         job = self._job_with_spark(spark)
 
         assert (
-            job._read_previous_completeness("feed_ingest", "M", "meta-places", "s")
+            job._read_previous_completeness(
+                "feed_ingest", "M", "meta-places", "place", "s"
+            )
             is None
         )
         assert "Failed to read previous completeness: no table" in str(
