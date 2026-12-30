@@ -198,7 +198,7 @@ class TelemetryEmitter:
                 after enrichment.
         """
         from pyspark import StorageLevel
-        from pyspark.sql.functions import coalesce, col, lit
+        from pyspark.sql.functions import col
 
         # Persist before the per-metric write loop: each key triggers a
         # separate writer.write() action, and without caching the upstream
@@ -210,16 +210,9 @@ class TelemetryEmitter:
             metric_record.validate_dataframe(enriched_df)
 
             # The write replaces one (stage, metric_id, snapshot), so take
-            # the keys from the rows. Null stage/snapshot rows go with the
-            # emitter's own key, or a filter on the key would drop them.
-            stage_key = coalesce(col("stage"), lit(self.stage))
-            snapshot_key = coalesce(col("snapshot"), lit(self.snapshot))
+            # the keys from the rows.
             keys = (
-                enriched_df.select(
-                    stage_key.alias("stage"),
-                    "metric_id",
-                    snapshot_key.alias("snapshot"),
-                )
+                enriched_df.select("stage", "metric_id", "snapshot")
                 .distinct()
                 .collect()
             )
@@ -229,14 +222,19 @@ class TelemetryEmitter:
             # Bundle first, so an Iceberg failure doesn't cost the bundle
             if self._bundle_writer is not None and keys:
                 self._bundle_writer.write_all(enriched_df)
-            if self.writer is not None:
+            if isinstance(self.writer, ParquetMetricsWriter):
+                # Parquet replaces a whole metric_id folder, so one write per
+                # key would keep only the last key's rows.
+                if keys:
+                    self.writer.write_all(enriched_df)
+            elif self.writer is not None:
                 for key in keys:
                     self.writer.write(
                         self.spark,
                         enriched_df.filter(
-                            (stage_key == key.stage)
+                            (col("stage") == key.stage)
                             & (col("metric_id") == key.metric_id)
-                            & (snapshot_key == key.snapshot)
+                            & (col("snapshot") == key.snapshot)
                         ),
                         key.stage,
                         key.metric_id,
@@ -260,18 +258,21 @@ class TelemetryEmitter:
         when they are not present in the input DataFrame. This bridges the gap
         for existing metric templates that don't produce these fields.
 
-        Also fills null optional string columns with empty strings for
-        consistency with the schema convention.
+        Also fills null stage and snapshot from the emitter's context, so every
+        row falls inside its write's overwrite filter, and fills null optional
+        string columns with empty strings for consistency with the schema
+        convention.
         """
         from pyspark.sql.functions import coalesce, col, current_timestamp, lit
 
         result = df
 
         # Add missing columns from emitter context
-        if "stage" not in result.columns:
-            result = result.withColumn("stage", lit(self.stage))
-        if "snapshot" not in result.columns:
-            result = result.withColumn("snapshot", lit(self.snapshot))
+        for col_name, default in (("stage", self.stage), ("snapshot", self.snapshot)):
+            value = lit(default)
+            if col_name in result.columns:
+                value = coalesce(col(col_name), value)
+            result = result.withColumn(col_name, value)
         if "timestamp" not in result.columns:
             result = result.withColumn("timestamp", current_timestamp())
         if "theme" not in result.columns:

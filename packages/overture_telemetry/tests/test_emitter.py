@@ -24,6 +24,7 @@ from overture_telemetry.record import (
 )
 from overture_telemetry.writers.base import MetricsWriter
 from overture_telemetry.writers.iceberg import IcebergMetricsWriter
+from overture_telemetry.writers.parquet import ParquetMetricsWriter
 
 
 class MockWriter(MetricsWriter):
@@ -279,7 +280,7 @@ class TestRecordDataframe:
         assert metric_a_write["count"] == 2
 
     def test_record_dataframe_writes_each_key_in_the_rows(self, spark: SparkSession):
-        """Overwrite keys follow the rows; null keys go with the emitter's."""
+        """Overwrite keys follow the rows; null keys take the emitter's values."""
         writer = MockWriter()
         emitter = TelemetryEmitter(
             spark=spark, stage="feed_ingest", snapshot="snap-a", writer=writer
@@ -295,6 +296,10 @@ class TestRecordDataframe:
 
         emitter.record_dataframe(df)
 
+        for write in writer.writes:
+            assert {(r.stage, r.snapshot) for r in write["rows"]} == {
+                (write["stage"], write["snapshot"])
+            }
         assert {
             (w["stage"], w["snapshot"]): sorted(r.value for r in w["rows"])
             for w in writer.writes
@@ -302,6 +307,28 @@ class TestRecordDataframe:
             ("feed_ingest", "snap-a"): [1.0, 2.0],
             ("matching", "snap-b"): [3.0],
         }
+
+    def test_record_dataframe_parquet_writer_keeps_every_key(
+        self, spark: SparkSession, tmp_path
+    ):
+        emitter = TelemetryEmitter(
+            spark=spark,
+            stage="feed_ingest",
+            snapshot="snap-a",
+            writer=ParquetMetricsWriter(str(tmp_path)),
+        )
+        df = spark.createDataFrame(
+            [("M", 1.0, "snap-a"), ("M", 2.0, "snap-b")],
+            "metric_id string, value double, snapshot string",
+        )
+
+        emitter.record_dataframe(df)
+
+        rows = spark.read.parquet(str(tmp_path)).collect()
+        assert sorted((r.snapshot, r.value) for r in rows) == [
+            ("snap-a", 1.0),
+            ("snap-b", 2.0),
+        ]
 
     def test_record_dataframe_enriches_missing_stage(self, spark: SparkSession):
         writer = MockWriter()
