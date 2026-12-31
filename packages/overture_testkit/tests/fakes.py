@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
@@ -34,16 +35,32 @@ class FakeJsc:
 
 
 class FakeContext:
-    def __init__(self):
+    def __init__(self, python_exec=None):
         self._jsc = object()
+        self.pythonExec = python_exec or sys.executable
+
+
+_UNSET = object()
 
 
 class FakeConf:
-    def __init__(self, master="local[2]", zone="UTC"):
-        self.values = {"spark.master": master, "spark.sql.session.timeZone": zone}
+    """Mimics pyspark's RuntimeConfig.get: for an unset key, an explicit default,
+    None included, wins over Spark's own default."""
 
-    def get(self, key, default=None):
-        return self.values.get(key, default)
+    def __init__(self, master="local[2]", zone="UTC", default_zone="America/New_York"):
+        self.values = {"spark.master": master}
+        if zone is not None:
+            self.values["spark.sql.session.timeZone"] = zone
+        self.defaults = {"spark.sql.session.timeZone": default_zone}
+
+    def get(self, key, default=_UNSET):
+        if key in self.values:
+            return self.values[key]
+        if default is not _UNSET:
+            return default
+        if key in self.defaults:
+            return self.defaults[key]
+        raise KeyError(key)
 
 
 class FakeCatalog:
@@ -115,10 +132,18 @@ class FakeReader:
 class FakeSpark:
     """Enough of a SparkSession for the runner, reading JSON written by fake jobs."""
 
-    def __init__(self, master="local[2]", sedona=True, hadoop=None, zone="UTC"):
-        self._sc = FakeContext()
+    def __init__(
+        self,
+        master="local[2]",
+        sedona=True,
+        hadoop=None,
+        zone="UTC",
+        default_zone="America/New_York",
+        python_exec=None,
+    ):
+        self._sc = FakeContext(python_exec)
         self.sparkContext = self._sc
-        self.conf = FakeConf(master, zone)
+        self.conf = FakeConf(master, zone, default_zone)
         self.catalog = FakeCatalog(sedona)
         self.hadoop = FakeHadoopConf(hadoop)
         self._jsc = FakeJsc(self.hadoop)

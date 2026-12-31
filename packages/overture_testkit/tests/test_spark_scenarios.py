@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from overture_testkit import LitmusRunner, RunnerConfig, StageFailedError
+from overture_testkit.runner import session_warnings
 from overture_testkit.session import CACHE_DIR_ENV, cache_dir
 
 from .helpers import SYNTHETIC
@@ -280,9 +281,29 @@ def test_session_reuse_leaves_shared_settings_alone(spark, scenario):
     explicit = LitmusRunner(spark=spark)
     result = explicit.run(path)
     assert result.ok and result.session_source == "explicit"
+    # UTC, and workers on the driver's interpreter: nothing to warn about.
+    assert result.warnings == []
     explicit.close()
     assert {key: spark.conf.get(key) for key in keys} == before
     assert spark.sparkContext._jsc is not None
+
+
+def test_unset_time_zone_warns_on_a_real_session(spark):
+    key = "spark.sql.session.timeZone"
+    time_zone = spark._jvm.java.util.TimeZone
+    saved_zone = spark.conf.get(key)
+    saved_default = time_zone.getDefault()
+    try:
+        time_zone.setDefault(time_zone.getTimeZone("America/New_York"))
+        spark.conf.unset(key)
+        assert spark.conf.get(key, None) is None  # what hid the zone before
+        warnings = session_warnings(spark, reused=False)
+        assert len(warnings) == 1
+        assert "time zone is America/New_York" in warnings[0]
+    finally:
+        time_zone.setDefault(saved_default)
+        spark.conf.set(key, saved_zone)
+    assert session_warnings(spark, reused=False) == []
 
 
 def test_keep_downloads_s3_outputs(scenario, tmp_path):
@@ -335,3 +356,9 @@ def test_cli_runs_offline_in_a_fresh_process(spark, scenario, tmp_path):
     missing = cli("run", str(path.parent), env=empty)
     assert missing.returncode == 3
     assert "litmus warm" in missing.stdout
+
+    # The single-command CI form: start online, then record the JARs.
+    online = cli("run", str(path.parent), "--online", env=empty)
+    assert online.returncode == 0, online.stdout + online.stderr
+    assert list((tmp_path / "empty-cache").glob("jvm-dependencies-*.json"))
+    assert cli("run", str(path.parent), env=empty).returncode == 0

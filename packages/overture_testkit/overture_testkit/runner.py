@@ -22,7 +22,10 @@ import copy
 import importlib
 import io
 import json
+import os
 import re
+import shutil
+import sys
 import tempfile
 import time
 import uuid
@@ -99,7 +102,25 @@ DEFAULT_MAX_GOLDEN_ROWS = 1000
 LOG_TAIL_LINES = 40
 """Lines of a failed job's printed output kept in its error."""
 
-_UTC_NAMES = {"UTC", "ETC/UTC", "GMT", "ETC/GMT", "Z", "+00:00", "Z00:00"}
+TIME_ZONE_KEY = "spark.sql.session.timeZone"
+
+_UTC_NAMES = {
+    "UTC",
+    "ETC/UTC",
+    "UCT",
+    "ETC/UCT",
+    "UNIVERSAL",
+    "ETC/UNIVERSAL",
+    "ZULU",
+    "ETC/ZULU",
+    "GMT",
+    "ETC/GMT",
+    "GMT0",
+    "ETC/GMT0",
+    "Z",
+    "+00:00",
+    "-00:00",
+}
 
 
 @dataclass
@@ -182,21 +203,108 @@ def job_succeeded(outcome: object) -> bool:
     return bool(value)
 
 
-def session_warnings(spark: SparkSession) -> list[str]:
-    """Settings of a session that can make goldens differ between machines.
+def effective_time_zone(spark: SparkSession) -> str | None:
+    """The session time zone Spark actually uses.
+
+    Reads the setting without a default, so an unset zone resolves to Spark's
+    own default, the JVM's time zone, rather than to ``None``.
 
     Returns:
-        A warning if the session time zone is not UTC: Spark then parses and
-        renders timestamps in that zone, which follows the machine unless set.
+        The zone ID, or ``None`` if Spark cannot report one.
     """
-    zone = spark.conf.get("spark.sql.session.timeZone", None)
-    if zone and zone.upper() not in _UTC_NAMES:
-        return [
+    try:
+        return spark.conf.get(TIME_ZONE_KEY)
+    except Exception:  # an unreadable setting only means no warning
+        return None
+
+
+def is_utc(zone: str) -> bool:
+    """Whether a Spark time zone ID names UTC."""
+    return zone.strip().upper() in _UTC_NAMES
+
+
+def _venv_root(executable: str) -> Path | None:
+    directory = Path(executable).absolute().parent
+    for candidate in (directory, directory.parent):
+        if (candidate / "pyvenv.cfg").is_file():
+            return candidate.resolve()
+    return None
+
+
+def same_interpreter(worker: str, driver: str) -> bool:
+    """Whether two executables run the same Python installation.
+
+    They match when they resolve to the same file and belong to the same
+    virtual environment, or to none: a venv's ``python`` and its base
+    interpreter are one file but see different packages.
+
+    Args:
+        worker: An executable path or a name looked up on ``PATH``.
+        driver: An executable path.
+    """
+    found = shutil.which(worker)
+    if found is None:
+        return False
+    return os.path.realpath(found) == os.path.realpath(driver) and _venv_root(
+        found
+    ) == _venv_root(driver)
+
+
+def python_worker_warning(spark: SparkSession) -> str | None:
+    """A warning if the session's Python workers may not match the driver.
+
+    PySpark fixes the worker interpreter (``SparkContext.pythonExec``) when the
+    session is created, from ``PYSPARK_PYTHON`` or else ``python3`` on
+    ``PATH``. A session created before ``PYSPARK_PYTHON`` was set, outside an
+    activated environment, can start workers on another Python version, and
+    Python UDFs then fail with ``PYTHON_VERSION_MISMATCH``.
+
+    Returns:
+        The warning, or ``None`` when the workers run the driver's
+        interpreter or the session does not say what they run.
+    """
+    worker = getattr(spark.sparkContext, "pythonExec", None)
+    if not isinstance(worker, str) or not worker:
+        return None
+    if same_interpreter(worker, sys.executable):
+        return None
+    found = shutil.which(worker)
+    resolved = f" ({os.path.realpath(found)})" if found else " (not found on PATH)"
+    return (
+        f"Spark's Python workers run {worker}{resolved}, not the driver's "
+        f"interpreter {sys.executable}: Python UDFs may fail with "
+        "PYTHON_VERSION_MISMATCH. Set PYSPARK_PYTHON to the driver's interpreter "
+        "before the session is created, or run pytest with `uv run`"
+    )
+
+
+def session_warnings(spark: SparkSession, *, reused: bool = True) -> list[str]:
+    """Settings of a session that can make runs differ between machines.
+
+    Args:
+        spark: The session.
+        reused: Whether the session was created outside the testkit, so its
+            Python workers were configured by someone else.
+
+    Returns:
+        A warning if the effective session time zone is not UTC, since Spark
+        parses and renders timestamps in it and, unless it is set, it follows
+        the machine; and, for a reused session, if its Python workers may not
+        run the driver's interpreter.
+    """
+    warnings: list[str] = []
+    zone = effective_time_zone(spark)
+    if zone and not is_utc(zone):
+        warnings.append(
             f"the Spark session time zone is {zone}, not UTC: timestamp parsing and "
             "formatting can differ between machines; set spark.sql.session.timeZone "
             "to UTC in your session"
-        ]
-    return []
+        )
+    if reused:
+        worker = python_worker_warning(spark)
+        if worker:
+            warnings.append(worker)
+    return warnings
 
 
 def _tail(text: str, lines: int = LOG_TAIL_LINES) -> str:
@@ -318,7 +426,9 @@ class LitmusRunner:
                 spark = self.spark()
                 result.session_seconds = time.perf_counter() - session_started
                 result.session_source = self._handle.source if self._handle else None
-                result.warnings.extend(session_warnings(spark))
+                result.warnings.extend(
+                    session_warnings(spark, reused=result.session_source != "built")
+                )
                 setup_started = time.perf_counter()
                 storage = make_storage(mode, run_dir, uuid.uuid4().hex[:12])
                 try:

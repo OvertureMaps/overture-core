@@ -23,6 +23,25 @@ pytest                                # the plugin collects *.litmus.yaml under 
 
 Spark needs Java 17 on `JAVA_HOME` or `PATH`.
 
+### Pinning from git before a release
+
+Until a release is on PyPI, a uv project can pin a commit of this repository:
+
+```toml
+[project]
+dependencies = [
+    "overture-spark>=1.7.1,<2.0.0",
+    "overture-testkit @ git+https://github.com/OvertureMaps/overture-core@<sha>#subdirectory=packages/overture_testkit",
+]
+
+[tool.uv]
+# The testkit's own [tool.uv.sources] would otherwise pull overture-spark,
+# and through it overture-core and overture-serverless, from the same commit.
+override-dependencies = ["overture-spark>=1.7.1,<2.0.0"]
+```
+
+uv applies a git dependency's `[tool.uv.sources]`, and this package's sources point overture-spark at `../overture_spark` so the monorepo tests its packages together. Without the override, overture-spark, overture-core and overture-serverless all resolve to development builds from the pinned commit; with it, all three come from your index again. Use the overture-spark range you already pin. PyPI installs are unaffected: published wheels carry no uv sources.
+
 ## Scenario format
 
 ```yaml
@@ -122,6 +141,11 @@ The testkit reuses a session you pass in, else the running session, else it star
 
 A reused session must be local and have Sedona registered; otherwise scenarios fail with a setup message. The only settings the testkit changes on it are the Hadoop S3 filesystem entries for the duration of a run, which it restores afterwards.
 
+Results carry warnings, printed with the scenario's summary and kept in the JSON report, for settings that can make runs differ between machines without failing them:
+
+- the session's effective time zone is not UTC. Unset, `spark.sql.session.timeZone` follows the machine's zone, so set it to UTC in your session fixture;
+- a reused session's Python workers (`SparkContext.pythonExec`) are not the driver's interpreter. PySpark fixes the worker interpreter when the session is created, from `PYSPARK_PYTHON` or else `python3` on `PATH`. A session created before `PYSPARK_PYTHON` was set, for example under `.venv/bin/python -m pytest` without an activated environment, can start workers on another Python version, and Python UDFs then fail with `PYTHON_VERSION_MISMATCH`. Set `PYSPARK_PYTHON` before the session is created, or run pytest with `uv run`.
+
 ## Storage modes and the hermetic guarantee
 
 `storage: local` stages fixtures in a temporary run directory and gives jobs `file://` URIs. `storage: s3` (install `overture-testkit[s3]`) starts moto's S3-compatible server on a random loopback port, uploads fixtures to the fake `litmus-local` bucket, and gives jobs `s3://` URIs. Spark reaches it through S3A and boto3 through `AWS_ENDPOINT_URL`, both with dummy keys. Use it for jobs that build `s3://` paths or call boto3.
@@ -134,7 +158,9 @@ During every run:
 
 ## Offline runs and `litmus warm`
 
-Sessions the testkit starts are offline by default. `litmus warm` (or any online start) lets Spark resolve its Sedona, GeoTools and hadoop-aws packages into the Ivy cache and records the resolved JAR paths under `~/.cache/overture-testkit` (or `$XDG_CACHE_HOME`, or `$LITMUS_CACHE_DIR`). Offline sessions load those JARs directly, without resolving anything, and route the JVM's HTTP(S) to non-loopback hosts through a closed loopback port. If nothing was recorded for the installed Spark and Sedona, or a recorded JAR is gone, the run fails and asks you to run `litmus warm`. Run it again after upgrading pyspark, apache-sedona or overture-spark. In CI, run `litmus warm` before the tests, or pass `--litmus-online`.
+Sessions the testkit starts are offline by default. `litmus warm` (or any online start) lets Spark resolve its Sedona, GeoTools and hadoop-aws packages into the Ivy cache and records the resolved JAR paths under `~/.cache/overture-testkit` (or `$XDG_CACHE_HOME`, or `$LITMUS_CACHE_DIR`). Offline sessions load those JARs directly, without resolving anything, and route the JVM's HTTP(S) to non-loopback hosts through a closed loopback port. If nothing was recorded for the installed Spark and Sedona, or a recorded JAR is gone, the run fails and asks you to run `litmus warm`. Run it again after upgrading pyspark, apache-sedona or overture-spark.
+
+In CI, `litmus run --online` (or `litmus update --online`) is the single-command form: a session it starts may download what is missing, and it records the JARs for later offline runs. Use it wherever commands cannot be chained, such as a reusable workflow that runs the action without a shell, where `litmus warm && litmus run` does not work. With pytest, pass `--litmus-online`. Where you can run two steps, `litmus warm` followed by offline runs keeps the tests themselves from downloading anything.
 
 ## Fixtures and licences
 

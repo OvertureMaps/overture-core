@@ -1,4 +1,6 @@
 import json
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -383,6 +385,87 @@ def test_non_utc_sessions_warn(tmp_path, monkeypatch):
         "  warning: the Spark session time zone is America/New_York" in result.summary()
     )
     assert runner_module.session_warnings(FakeSpark(zone="Etc/UTC")) == []  # ty: ignore[invalid-argument-type]
+
+
+def test_unset_time_zone_warns_with_sparks_default():
+    # Unset, Spark uses its default (the JVM's zone); conf.get(key, None)
+    # would return None instead and hide it.
+    unset = FakeSpark(zone=None, default_zone="America/New_York")
+    warnings = runner_module.session_warnings(unset)  # ty: ignore[invalid-argument-type]
+    assert len(warnings) == 1
+    assert "time zone is America/New_York" in warnings[0]
+    utc_default = FakeSpark(zone=None, default_zone="Etc/UTC")
+    assert runner_module.session_warnings(utc_default) == []  # ty: ignore[invalid-argument-type]
+
+
+def test_unreadable_time_zone_does_not_warn(monkeypatch):
+    spark = FakeSpark()
+
+    def broken(key, *args):
+        raise RuntimeError("no conf")
+
+    monkeypatch.setattr(spark.conf, "get", broken)
+    assert runner_module.effective_time_zone(spark) is None  # ty: ignore[invalid-argument-type]
+    assert runner_module.session_warnings(spark) == []  # ty: ignore[invalid-argument-type]
+
+
+def executable(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n")
+    path.chmod(0o755)
+    return path
+
+
+def test_same_interpreter_follows_symlinks_within_one_venv(tmp_path):
+    base = executable(tmp_path / "base" / "bin" / "python3.11")
+    venv = tmp_path / "venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = base\n")
+    (venv / "bin" / "python").symlink_to(base)
+    (venv / "bin" / "python3").symlink_to(venv / "bin" / "python")
+    other = tmp_path / "other"
+    (other / "bin").mkdir(parents=True)
+    (other / "pyvenv.cfg").write_text("home = base\n")
+    (other / "bin" / "python").symlink_to(base)
+    driver = str(venv / "bin" / "python")
+    assert runner_module.same_interpreter(str(venv / "bin" / "python3"), driver)
+    # One file, but outside the venv or in another venv: different packages.
+    assert not runner_module.same_interpreter(str(base), driver)
+    assert not runner_module.same_interpreter(str(other / "bin" / "python"), driver)
+    assert not runner_module.same_interpreter("no-such-python-litmus", driver)
+
+
+def test_python_worker_warning(tmp_path, monkeypatch):
+    other = executable(tmp_path / "bin" / "python3")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    spark = FakeSpark(python_exec="python3")
+    warning = runner_module.python_worker_warning(spark)  # ty: ignore[invalid-argument-type]
+    assert warning is not None
+    assert f"workers run python3 ({os.path.realpath(other)})" in warning
+    assert sys.executable in warning
+    assert "PYSPARK_PYTHON" in warning and "uv run" in warning
+    missing = FakeSpark(python_exec="python3.99")
+    assert "(not found on PATH)" in (runner_module.python_worker_warning(missing) or "")  # ty: ignore[invalid-argument-type]
+    assert runner_module.python_worker_warning(FakeSpark()) is None  # ty: ignore[invalid-argument-type]
+    spark.sparkContext.pythonExec = None
+    assert runner_module.python_worker_warning(spark) is None  # ty: ignore[invalid-argument-type]
+
+
+@pytest.mark.parametrize(
+    ("source", "warned"), [("active", True), ("explicit", True), ("built", False)]
+)
+def test_python_worker_warning_only_for_reused_sessions(
+    tmp_path, monkeypatch, source, warned
+):
+    spark = FakeSpark(python_exec="python3.99")
+    monkeypatch.setattr(
+        runner_module,
+        "get_session",
+        lambda explicit, offline: SessionHandle(spark, source, 0.0),  # ty: ignore[invalid-argument-type]
+    )
+    result = LitmusRunner(RunnerConfig(update=True)).run(scenario_dir(tmp_path))
+    assert result.ok
+    assert any("PYTHON_VERSION_MISMATCH" in w for w in result.warnings) is warned
 
 
 def test_load_job_class_and_results():
