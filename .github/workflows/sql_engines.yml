@@ -6,11 +6,12 @@
 #   real engines, not just DuckDB's ANSI-SQL stand-in (see test_uuids_sql.py).
 # - overture_spark's `spark`-marked tests (packages/overture_spark/tests),
 #   which exercise a real Spark/Sedona session via the `sql-spark` extra.
+# - overture_telemetry's full suite, including its `spark`-marked tests.
 #
-# Both are too heavy to run on every PR to the repo, so this workflow only
-# triggers when either package's source/tests change, and detect-changes
+# These are too heavy to run on every PR to the repo, so this workflow only
+# triggers when one of those packages' source/tests change, and detect-changes
 # further narrows which jobs actually run: a PR touching only one package
-# doesn't pay for the other package's JVM/Trino cost, even though both live
+# doesn't pay for another package's JVM/Trino cost, even though all live
 # under this one workflow file.
 
 name: SQL Engines
@@ -26,6 +27,8 @@ on:
       - packages/overture_core/uv.lock
       - packages/overture_spark/**
       - packages/overture_core/overture_core/test_area.py
+      - packages/overture_core/overture_core/iceberg/**
+      - packages/overture_telemetry/**
       - .github/workflows/sql_engines.yml
   push:
     branches:
@@ -38,6 +41,8 @@ on:
       - packages/overture_core/uv.lock
       - packages/overture_spark/**
       - packages/overture_core/overture_core/test_area.py
+      - packages/overture_core/overture_core/iceberg/**
+      - packages/overture_telemetry/**
       - .github/workflows/sql_engines.yml
   workflow_dispatch:
 
@@ -58,6 +63,7 @@ jobs:
       overture_core: ${{ steps.changed.outputs.overture_core_any_changed }}
       overture_core_trino: ${{ steps.changed.outputs.overture_core_trino_any_changed }}
       overture_spark: ${{ steps.changed.outputs.overture_spark_any_changed }}
+      overture_telemetry: ${{ steps.changed.outputs.overture_telemetry_any_changed }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -89,6 +95,12 @@ jobs:
               - packages/overture_spark/**
               # overture_spark.test_area builds its SQL on this module.
               - packages/overture_core/overture_core/test_area.py
+              - .github/workflows/sql_engines.yml
+            overture_telemetry:
+              - packages/overture_telemetry/**
+              # Telemetry runs on overture_spark and the Iceberg registry.
+              - packages/overture_spark/overture_spark/**
+              - packages/overture_core/overture_core/iceberg/**
               - .github/workflows/sql_engines.yml
 
   spark:
@@ -234,6 +246,55 @@ jobs:
         working-directory: packages/overture_spark
         run: uv run pytest -v --cov --cov-report=term-missing --cov-fail-under=95
 
+  spark-overture-telemetry:
+    name: spark (overture_telemetry, ${{ matrix.resolution }})
+    needs: detect-changes
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.detect-changes.outputs.overture_telemetry == 'true')
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        resolution: [highest, lowest-direct]
+    permissions:
+      contents: read # checkout
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # setuptools-scm needs tag history to resolve the version
+          persist-credentials: false
+
+      - name: Install Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: packages/overture_telemetry/.python-version
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        working-directory: packages/overture_telemetry
+        run: |
+          if [ "$RESOLUTION" = "highest" ]; then
+            uv sync --extra dev --extra sql-spark
+          else
+            uv sync --upgrade --resolution "$RESOLUTION" --extra dev --extra sql-spark
+          fi
+        env:
+          RESOLUTION: ${{ matrix.resolution }}
+
+      - name: Run tests
+        working-directory: packages/overture_telemetry
+        run: uv run pytest -v --cov --cov-report=term-missing --cov-fail-under=95
+
   # Rollup status job - required in branch protection
   rollup-sql-engines-status:
     name: rollup-sql-engines-status
@@ -244,6 +305,7 @@ jobs:
       - spark
       - trino
       - spark-overture-spark
+      - spark-overture-telemetry
     if: always()
     steps:
       - uses: lowlydba/are-we-good@6b10e5f2697555fbaf7f8f37ce38d4454c954a4c # v1.2.2

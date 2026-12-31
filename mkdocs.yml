@@ -14,6 +14,7 @@ nav:
       - overture_core: overture_core.md
       - overture_serverless: overture_serverless.md
       - overture_spark: overture_spark.md
+      - overture_telemetry: overture_telemetry.md
   # The landing page keeps every package collapsed when the tab opens.
   # api-autonav appends a section per package, generated from docstrings.
   - API Reference:
@@ -65,6 +66,7 @@ plugins:
             - packages/overture_core
             - packages/overture_serverless
             - packages/overture_spark
+            - packages/overture_telemetry
           inventories:
             - https://docs.python.org/3/objects.inv
           options:
@@ -84,6 +86,7 @@ plugins:
         - packages/overture_core/overture_core
         - packages/overture_serverless/overture_serverless
         - packages/overture_spark/overture_spark
+        - packages/overture_telemetry/overture_telemetry
 
 markdown_extensions:
   - admonition
