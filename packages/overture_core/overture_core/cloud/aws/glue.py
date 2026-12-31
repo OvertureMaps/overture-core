@@ -82,7 +82,7 @@ def temporary_glue_tables(
     table_inputs: Sequence[dict[str, Any]],
     *,
     client: Any = None,
-) -> Generator[list[str], None, None]:
+) -> Generator[list[str]]:
     """Create Glue tables for the duration of a ``with`` block.
 
     Every table created here is deleted on exit, including when the block
