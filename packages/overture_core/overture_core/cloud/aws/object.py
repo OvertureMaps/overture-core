@@ -9,7 +9,7 @@ import re
 import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
-from typing import IO, Any
+from typing import IO, TYPE_CHECKING, Any
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -22,6 +22,9 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from overture_core.urls import mask_url_credentials
+
+if TYPE_CHECKING:
+    import pyarrow
 
 # 256 MB parts and 10 concurrent threads gives good throughput for large-file
 # copies without saturating a task's network allocation.
@@ -314,17 +317,29 @@ def console_url(
     )
 
 
-def read_parquet_prefix(
-    s3_uri: str, columns: list[str] | None = None
-) -> list[dict[str, Any]] | None:
-    """Read every ``.parquet`` object under *s3_uri* into a list of row dicts.
+def read_parquet_prefix_table(
+    s3_uri: str,
+    columns: list[str] | None = None,
+    *,
+    suffix: str = ".parquet",
+    client: Any = None,
+) -> "pyarrow.Table | None":
+    """Read every Parquet object under *s3_uri* into one Arrow table.
 
-    Suited to small result sets (job outputs, manifests), not bulk data:
-    each file is pulled into memory and concatenated. Returns ``None`` when
-    no parquet files exist under the prefix.
-
+    Each file is pulled into memory, so this suits results that fit there.
     Requires ``pyarrow``, imported lazily so it stays an optional dependency
     of this package.
+
+    Args:
+        s3_uri: ``s3://`` prefix to read.
+        columns: Columns to read. All when omitted.
+        suffix: Only keys ending in this are read. Pass ``""`` for output
+            without an extension, such as Athena ``UNLOAD``; zero-byte
+            objects and directory markers are then skipped.
+        client: boto3 S3 client to reuse.
+
+    Returns:
+        The concatenated table, or ``None`` when nothing matches.
     """
     import io
 
@@ -334,7 +349,7 @@ def read_parquet_prefix(
     bucket, prefix = parse_s3_uri(s3_uri)
     prefix = prefix.strip("/")
     list_prefix = f"{prefix}/" if prefix else ""
-    s3 = boto3.client("s3")
+    s3 = _s3(client)
 
     keys = [
         obj["Key"]
@@ -342,7 +357,8 @@ def read_parquet_prefix(
             Bucket=bucket, Prefix=list_prefix
         )
         for obj in page.get("Contents", [])
-        if obj["Key"].endswith(".parquet")
+        if obj["Key"].endswith(suffix)
+        and (suffix or (obj["Size"] > 0 and not obj["Key"].endswith("/")))
     ]
     if not keys:
         return None
@@ -351,7 +367,20 @@ def read_parquet_prefix(
     for key in keys:
         body = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
         tables.append(pq.read_table(io.BytesIO(body), columns=columns))
-    return pyarrow.concat_tables(tables).to_pylist()
+    return pyarrow.concat_tables(tables)
+
+
+def read_parquet_prefix(
+    s3_uri: str, columns: list[str] | None = None, *, client: Any = None
+) -> list[dict[str, Any]] | None:
+    """Read every ``.parquet`` object under *s3_uri* into a list of row dicts.
+
+    Suited to small result sets (job outputs, manifests), not bulk data.
+    Returns ``None`` when no parquet files exist under the prefix. See
+    `read_parquet_prefix_table` for the Arrow table and its requirements.
+    """
+    table = read_parquet_prefix_table(s3_uri, columns, client=client)
+    return None if table is None else table.to_pylist()
 
 
 def get_object_bytes(bucket: str, key: str, *, client: Any = None) -> bytes | None:

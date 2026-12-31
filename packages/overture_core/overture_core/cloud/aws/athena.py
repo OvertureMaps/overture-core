@@ -1,31 +1,47 @@
-"""Athena external table DDL and S3 Hive partition discovery.
+"""Athena queries, external table DDL and S3 Hive partition discovery.
 
-Builds ``CREATE EXTERNAL TABLE`` and ``ALTER TABLE ... ADD PARTITION``
-statements from a PyArrow schema, samples schemas from Parquet files, and
-walks ``key=value`` S3 prefixes to find partitions.
+Runs queries and ``UNLOAD``s, builds ``CREATE EXTERNAL TABLE`` and
+``ALTER TABLE ... ADD PARTITION`` statements from a PyArrow schema, reads
+schemas from Parquet footers, and walks ``key=value`` S3 prefixes to find
+partitions.
 
 Functions that read a schema need pyarrow, which is not a base dependency.
-Pass a boto3 S3 client as *client* to reuse one; each call creates its own
+Pass a boto3 client as *client* to reuse one; each call creates its own
 client when it is omitted.
 """
 
 from __future__ import annotations
 
+import io
+import logging
 import re
+import time
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 import boto3
+import botocore.exceptions
 
 from overture_core.cloud.aws.core import get_region
+from overture_core.cloud.aws.object import parse_s3_uri
 
 if TYPE_CHECKING:
     import pyarrow as pa
 
+logger = logging.getLogger(__name__)
+
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_]+")
+_FOOTER_TAIL_BYTES = 64 * 1024
 
 
 def _s3_client(client: Any) -> Any:
     return client if client is not None else boto3.client("s3")
+
+
+def _athena_client(client: Any) -> Any:
+    if client is not None:
+        return client
+    return boto3.client("athena", region_name=get_region())
 
 
 def _dir_prefix(prefix: str) -> str:
@@ -34,31 +50,66 @@ def _dir_prefix(prefix: str) -> str:
     return f"{stripped}/" if stripped else ""
 
 
-def _check_identifier(name: str, label: str) -> None:
+def check_identifier(name: str, label: str = "identifier") -> str:
+    """Return *name* if it is safe to use as an unquoted identifier.
+
+    Args:
+        name: Database, table, column or other identifier.
+        label: What *name* is, used in the error message.
+
+    Returns:
+        *name*, unchanged.
+
+    Raises:
+        ValueError: If *name* has anything but letters, digits and underscores.
+    """
     if not _IDENTIFIER.fullmatch(name):
         raise ValueError(
             f"{label} {name!r} must contain only letters, digits and underscores"
         )
+    return name
 
 
 def _escape_backticks(name: str) -> str:
     return name.replace("`", "``")
 
 
-def _sql_string(value: str) -> str:
+def sql_string(value: str) -> str:
     """Quote *value* as an Athena string literal, doubling embedded quotes."""
     return "'" + value.replace("'", "''") + "'"
 
 
 def arrow_type_to_athena(dtype: pa.DataType) -> str:
-    """Map a PyArrow DataType to an Athena-compatible type string.
+    """Map a PyArrow DataType to an Athena DDL type string.
 
-    Types Athena has no direct match for fall back to ``string``.
+    Types Athena has no direct match for fall back to ``string``. For Glue
+    catalog columns use `arrow_type_to_glue`.
     """
+    return _arrow_type(dtype, glue=False)
+
+
+def arrow_type_to_glue(dtype: pa.DataType) -> str:
+    """Map a PyArrow DataType to a Glue catalog column type string.
+
+    Differs from `arrow_type_to_athena` in keeping ``tinyint`` and
+    ``smallint``, and in leaving struct field names unquoted.
+
+    Raises:
+        ValueError: If the type has no Athena equivalent, or a struct field
+            name has anything but letters, digits and underscores.
+    """
+    return _arrow_type(dtype, glue=True)
+
+
+def _arrow_type(dtype: pa.DataType, *, glue: bool) -> str:
     import pyarrow as pa
 
     if pa.types.is_boolean(dtype):
         return "boolean"
+    if glue and pa.types.is_int8(dtype):
+        return "tinyint"
+    if glue and pa.types.is_int16(dtype):
+        return "smallint"
     if pa.types.is_int8(dtype) or pa.types.is_int16(dtype) or pa.types.is_int32(dtype):
         return "int"
     if pa.types.is_int64(dtype):
@@ -88,16 +139,21 @@ def arrow_type_to_athena(dtype: pa.DataType) -> str:
     if pa.types.is_date(dtype):
         return "date"
     if pa.types.is_struct(dtype):
-        fields = ",".join(
-            f"`{child.name}`:{arrow_type_to_athena(child.type)}" for child in dtype
-        )
-        return f"struct<{fields}>"
+        fields = []
+        for child in dtype:
+            name = (
+                check_identifier(child.name, "struct field")
+                if glue
+                else f"`{child.name}`"
+            )
+            fields.append(f"{name}:{_arrow_type(child.type, glue=glue)}")
+        return f"struct<{','.join(fields)}>"
     if pa.types.is_list(dtype) or pa.types.is_large_list(dtype):
-        return f"array<{arrow_type_to_athena(dtype.value_type)}>"
+        return f"array<{_arrow_type(dtype.value_type, glue=glue)}>"
     if pa.types.is_map(dtype):
         return (
-            f"map<{arrow_type_to_athena(dtype.key_type)},"
-            f"{arrow_type_to_athena(dtype.item_type)}>"
+            f"map<{_arrow_type(dtype.key_type, glue=glue)},"
+            f"{_arrow_type(dtype.item_type, glue=glue)}>"
         )
     return "string"
 
@@ -133,10 +189,10 @@ def generate_create_table_ddl(
     ``string`` partition keys.
     """
     partition_set = set(partition_columns)
-    _check_identifier(database, "database")
-    _check_identifier(table_name, "table name")
+    check_identifier(database, "database")
+    check_identifier(table_name, "table name")
     for col in partition_columns:
-        _check_identifier(col, "partition column")
+        check_identifier(col, "partition column")
 
     data_cols = [
         f"    `{_escape_backticks(field.name)}` {arrow_type_to_athena(field.type)}"
@@ -162,7 +218,7 @@ def generate_create_table_ddl(
     ddl_parts += [
         "ROW FORMAT SERDE 'org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe'",
         "STORED AS PARQUET",
-        f"LOCATION {_sql_string(location)}",
+        f"LOCATION {sql_string(location)}",
     ]
 
     return "\n".join(ddl_parts)
@@ -182,46 +238,38 @@ def generate_batch_add_partition_ddl(
     Raises:
         ValueError: If an identifier is not plain, or a partition key is not.
     """
-    _check_identifier(database, "database")
-    _check_identifier(table_name, "table name")
+    check_identifier(database, "database")
+    check_identifier(table_name, "table name")
     clauses = []
     for partition_values, location in partitions:
         for key in partition_values:
-            _check_identifier(key, "partition column")
-        spec = ", ".join(f"{k}={_sql_string(v)}" for k, v in partition_values.items())
-        clauses.append(f"PARTITION ({spec}) LOCATION {_sql_string(location)}")
+            check_identifier(key, "partition column")
+        spec = ", ".join(f"{k}={sql_string(v)}" for k, v in partition_values.items())
+        clauses.append(f"PARTITION ({spec}) LOCATION {sql_string(location)}")
     return f"ALTER TABLE {database}.{table_name}\nADD\n" + "\n".join(clauses)
 
 
-def _build_s3_filesystem(region: str | None = None) -> Any:
-    """Return a PyArrow S3FileSystem that uses boto3's credentials."""
-    from pyarrow import fs as pa_fs
-
-    region = region or get_region()
-    session = boto3.Session(region_name=region)
-    creds = session.get_credentials()
-    if creds is None:
-        raise ValueError("No AWS credentials available for S3 filesystem")
-    frozen = creds.get_frozen_credentials()
-    return pa_fs.S3FileSystem(  # ty: ignore[possibly-missing-attribute]
-        access_key=frozen.access_key,
-        secret_key=frozen.secret_key,
-        session_token=frozen.token,
-        region=region,
-    )
-
-
-def find_parquet_key(bucket: str, prefix: str, *, client: Any = None) -> str:
+def find_parquet_key(
+    bucket: str, prefix: str, *, skip_empty: bool = False, client: Any = None
+) -> str:
     """Return the S3 key of the first ``.parquet`` file under *prefix*.
 
+    Args:
+        bucket: Bucket to search.
+        prefix: Directory prefix to search under.
+        skip_empty: Ignore zero-byte objects.
+        client: boto3 S3 client to reuse.
+
     Raises:
-        FileNotFoundError: If there is no Parquet file under *prefix*.
+        FileNotFoundError: If there is no matching Parquet file under *prefix*.
     """
     paginator = _s3_client(client).get_paginator("list_objects_v2")
     normalized = _dir_prefix(prefix)
     for page in paginator.paginate(Bucket=bucket, Prefix=normalized):
         for obj in page.get("Contents", []):
-            if obj["Key"].endswith(".parquet"):
+            if obj["Key"].endswith(".parquet") and not (
+                skip_empty and obj["Size"] == 0
+            ):
                 return str(obj["Key"])
     raise FileNotFoundError(f"No parquet files found under s3://{bucket}/{prefix}")
 
@@ -255,23 +303,214 @@ def _find_one_parquet_per_dir(bucket: str, prefix: str, client: Any) -> list[str
     return keys
 
 
+def _read_tail(client: Any, bucket: str, key: str, length: int) -> bytes:
+    try:
+        response = client.get_object(Bucket=bucket, Key=key, Range=f"bytes=-{length}")
+    except botocore.exceptions.ClientError as exc:
+        # S3 rejects any range on an empty object.
+        if exc.response.get("Error", {}).get("Code") != "InvalidRange":
+            raise
+        return b""
+    return bytes(response["Body"].read())
+
+
+def read_parquet_schema(bucket: str, key: str, *, client: Any = None) -> pa.Schema:
+    """Read one Parquet object's schema from its footer with ranged GETs.
+
+    Args:
+        bucket: Bucket holding the object.
+        key: Key of the Parquet object.
+        client: boto3 S3 client to read with.
+
+    Returns:
+        The object's Arrow schema.
+
+    Raises:
+        ValueError: If the object isn't a Parquet file.
+    """
+    import pyarrow.parquet as pq
+
+    s3 = _s3_client(client)
+    uri = f"s3://{bucket}/{key}"
+    tail = _read_tail(s3, bucket, key, _FOOTER_TAIL_BYTES)
+    if len(tail) < 12 or tail[-4:] != b"PAR1":
+        raise ValueError(f"{uri} is not a Parquet file")
+    needed = int.from_bytes(tail[-8:-4], "little") + 8
+    if needed > len(tail):
+        tail = _read_tail(s3, bucket, key, needed)
+        if needed > len(tail):
+            raise ValueError(f"{uri} has an invalid Parquet footer length")
+    return pq.read_schema(io.BytesIO(b"PAR1" + tail[-needed:]))
+
+
 def sample_parquet_schema(bucket: str, prefix: str, *, client: Any = None) -> pa.Schema:
     """Return the union schema of one Parquet file per leaf directory under *prefix*.
 
-    *client* lists the files. The files are read through pyarrow's own S3
-    filesystem, which uses boto3's default credentials and the region from
-    `get_region`, so it can't read with a client's credentials.
+    Only each sampled file's footer is read. Use `read_parquet_schema` for a
+    single known object.
 
     Raises:
         FileNotFoundError: If there is no Parquet file under *prefix*.
     """
     import pyarrow as pa
-    import pyarrow.parquet as pq
 
-    keys = _find_one_parquet_per_dir(bucket, prefix, _s3_client(client))
-    fs = _build_s3_filesystem()
-    schemas = [pq.read_schema(f"{bucket}/{key}", filesystem=fs) for key in keys]
-    return pa.unify_schemas(schemas)
+    s3 = _s3_client(client)
+    keys = _find_one_parquet_per_dir(bucket, prefix, s3)
+    return pa.unify_schemas(
+        [read_parquet_schema(bucket, key, client=s3) for key in keys]
+    )
+
+
+def _stop_query(client: Any, execution_id: str) -> None:
+    try:
+        client.stop_query_execution(QueryExecutionId=execution_id)
+    except Exception:
+        logger.warning("Failed to cancel Athena query %s", execution_id, exc_info=True)
+
+
+def run_query(
+    sql: str,
+    *,
+    workgroup: str = "primary",
+    database: str | None = None,
+    params: Sequence[str] = (),
+    output_location: str | None = None,
+    timeout_seconds: float | None = None,
+    poll_seconds: float = 2.0,
+    client: Any = None,
+) -> str:
+    """Run an Athena query and wait for it to succeed.
+
+    The query is cancelled if waiting stops for any reason before it
+    finishes, including a timeout or ``KeyboardInterrupt``.
+
+    Args:
+        sql: Statement to run.
+        workgroup: Athena workgroup.
+        database: Default database for unqualified table names.
+        params: ``ExecutionParameters`` for the ``?`` placeholders in *sql*,
+            each already written as a SQL literal (see `sql_string`).
+        output_location: S3 URI for query results. The workgroup's setting
+            applies when omitted.
+        timeout_seconds: How long to wait, or ``None`` for no client-side limit.
+        poll_seconds: Delay between status checks.
+        client: boto3 Athena client to reuse.
+
+    Returns:
+        The query execution ID.
+
+    Raises:
+        RuntimeError: If the query fails or is cancelled.
+        TimeoutError: If it doesn't finish within *timeout_seconds*.
+    """
+    athena = _athena_client(client)
+    request: dict[str, Any] = {"QueryString": sql, "WorkGroup": workgroup}
+    if database is not None:
+        request["QueryExecutionContext"] = {"Database": database}
+    if params:
+        request["ExecutionParameters"] = list(params)
+    if output_location is not None:
+        request["ResultConfiguration"] = {"OutputLocation": output_location}
+
+    started = time.monotonic()
+    execution_id = str(athena.start_query_execution(**request)["QueryExecutionId"])
+    logger.info("Athena query %s submitted to %s", execution_id, workgroup)
+    finished = False
+    try:
+        while True:
+            execution = athena.get_query_execution(QueryExecutionId=execution_id)
+            status = execution["QueryExecution"]["Status"]
+            state = status["State"]
+            finished = state in ("SUCCEEDED", "FAILED", "CANCELLED")
+            if state == "SUCCEEDED":
+                logger.info("Athena query %s succeeded", execution_id)
+                return execution_id
+            if finished:
+                reason = status.get("StateChangeReason", "no reason given")
+                raise RuntimeError(f"Athena query {execution_id} {state}: {reason}")
+            if (
+                timeout_seconds is not None
+                and time.monotonic() - started >= timeout_seconds
+            ):
+                raise TimeoutError(
+                    f"Athena query {execution_id} still {state} after {timeout_seconds}s"
+                )
+            time.sleep(poll_seconds)
+    except BaseException:
+        if not finished:
+            _stop_query(athena, execution_id)
+        raise
+
+
+def unload_to_parquet(
+    sql: str,
+    s3_uri: str,
+    *,
+    workgroup: str = "primary",
+    database: str | None = None,
+    params: Sequence[str] = (),
+    output_location: str | None = None,
+    timeout_seconds: float | None = None,
+    poll_seconds: float = 2.0,
+    client: Any = None,
+) -> str:
+    """``UNLOAD`` a ``SELECT`` to ZSTD-compressed Parquet under *s3_uri*.
+
+    Athena requires the destination to be empty. The files it writes have no
+    ``.parquet`` suffix, so read them with
+    `overture_core.cloud.aws.object.read_parquet_prefix_table` and
+    ``suffix=""``.
+
+    Args:
+        sql: ``SELECT`` statement to unload.
+        s3_uri: Destination ``s3://`` prefix.
+        workgroup: Athena workgroup.
+        database: Default database for unqualified table names.
+        params: ``ExecutionParameters``, as for `run_query`.
+        output_location: S3 URI for query results.
+        timeout_seconds: How long to wait, or ``None`` for no client-side limit.
+        poll_seconds: Delay between status checks.
+        client: boto3 Athena client to reuse.
+
+    Returns:
+        The query execution ID.
+
+    Raises:
+        ValueError: If *s3_uri* isn't an ``s3://`` URI.
+        RuntimeError: If the query fails or is cancelled.
+        TimeoutError: If it doesn't finish within *timeout_seconds*.
+    """
+    parse_s3_uri(s3_uri)
+    select = sql.strip().rstrip(";")
+    return run_query(
+        f"UNLOAD (\n{select}\n)\nTO {sql_string(s3_uri)}\n"
+        "WITH (format = 'PARQUET', compression = 'ZSTD')",
+        workgroup=workgroup,
+        database=database,
+        params=params,
+        output_location=output_location,
+        timeout_seconds=timeout_seconds,
+        poll_seconds=poll_seconds,
+        client=client,
+    )
+
+
+def get_workgroup_output_location(
+    workgroup: str = "primary", *, client: Any = None
+) -> str | None:
+    """Return an Athena workgroup's query result location.
+
+    Args:
+        workgroup: Athena workgroup.
+        client: boto3 Athena client to reuse.
+
+    Returns:
+        The ``s3://`` URI, or ``None`` if the workgroup doesn't set one.
+    """
+    response = _athena_client(client).get_work_group(WorkGroup=workgroup)
+    configuration = response["WorkGroup"].get("Configuration", {})
+    location = configuration.get("ResultConfiguration", {}).get("OutputLocation")
+    return str(location) if location else None
 
 
 def _discover_partition_paths(
