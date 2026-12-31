@@ -6,14 +6,20 @@ Each expected output has two files in the scenario's goldens directory:
   the key columns and then by the whole row;
 - ``<output>.schema.json``: the output's columns, types and nullability.
 
+An output with a sub-path, such as ``bundle/data``, keeps them in a
+subdirectory: ``bundle/data.jsonl`` and ``bundle/data.schema.json``.
+
 ``compare_output`` reports schema differences and a row diff: with key
-columns, rows are matched by key and changed rows list each differing column;
-without them, rows are compared as a multiset.
+columns, rows are matched by key and changed rows list the leaf paths that
+differ, such as ``sources[1].resource``, descending into struct fields, map
+keys and array elements matched by position; without key columns, rows are
+compared as a multiset.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -25,11 +31,111 @@ from overture_testkit.normalize import canonical_json, row_key, sort_rows
 DEFAULT_SUMMARY_LIMIT = 10
 """Rows shown per category in a diff summary."""
 
+PATHS_PER_ROW = 8
+"""Changed leaf paths shown per row in a diff summary."""
+
 _VALUE_CHARS = 160
+_FIELD_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+class _Absent:
+    """A struct field, map key or array element that one side lacks."""
+
+    def __repr__(self) -> str:
+        return "<absent>"
+
+
+ABSENT = _Absent()
+"""Stands for a value missing on one side of a ``PathChange``."""
+
+
+@dataclass(frozen=True)
+class PathChange:
+    """One differing leaf value within a changed row.
+
+    Attributes:
+        path: Column, then struct fields and map keys as ``.name`` (or
+            ``["key"]`` when not an identifier) and array indexes as ``[i]``.
+        golden: The golden value, or ``ABSENT``.
+        actual: The actual value, or ``ABSENT``.
+    """
+
+    path: str
+    golden: object
+    actual: object
+
+    def describe(self) -> str:
+        """``path: golden -> actual``, with long values clipped."""
+        return f"{self.path}: {_render(self.golden)} -> {_render(self.actual)}"
+
+    def to_dict(self) -> dict[str, object]:
+        """A JSON-serializable form; an absent side is left out."""
+        entry: dict[str, object] = {"path": self.path}
+        if self.golden is not ABSENT:
+            entry["golden"] = self.golden
+        if self.actual is not ABSENT:
+            entry["actual"] = self.actual
+        return entry
+
+
+def _render(value: object) -> str:
+    return repr(ABSENT) if value is ABSENT else _clip(canonical_json(value))
+
+
+def _child(path: str, key: str) -> str:
+    if _FIELD_NAME.match(key):
+        return f"{path}.{key}"
+    return f"{path}[{json.dumps(key, ensure_ascii=False)}]"
+
+
+def leaf_changes(golden: object, actual: object, path: str) -> list[PathChange]:
+    """The leaf paths at which two normalized values differ.
+
+    Mappings (structs and maps) are compared key by key and lists element by
+    element, by position; anything else, or a mapping against a non-mapping,
+    is a leaf.
+
+    Args:
+        golden: The golden value, or ``ABSENT``.
+        actual: The actual value, or ``ABSENT``.
+        path: The path of these values.
+
+    Returns:
+        The differing leaves, in key and index order.
+    """
+    if isinstance(golden, Mapping) and isinstance(actual, Mapping):
+        changes: list[PathChange] = []
+        for key in sorted({str(k) for k in golden} | {str(k) for k in actual}):
+            changes.extend(
+                leaf_changes(
+                    golden.get(key, ABSENT), actual.get(key, ABSENT), _child(path, key)
+                )
+            )
+        return changes
+    if isinstance(golden, list) and isinstance(actual, list):
+        changes = []
+        for index in range(max(len(golden), len(actual))):
+            changes.extend(
+                leaf_changes(
+                    golden[index] if index < len(golden) else ABSENT,
+                    actual[index] if index < len(actual) else ABSENT,
+                    f"{path}[{index}]",
+                )
+            )
+        return changes
+    if golden is ABSENT or actual is ABSENT:
+        return [PathChange(path, golden, actual)]
+    if canonical_json(golden) != canonical_json(actual):
+        return [PathChange(path, golden, actual)]
+    return []
 
 
 def golden_paths(goldens_dir: Path, output: str) -> tuple[Path, Path]:
-    """Return the rows and schema golden files of an output."""
+    """Return the rows and schema golden files of an output.
+
+    ``bundle/data`` maps to ``bundle/data.jsonl`` and
+    ``bundle/data.schema.json`` under ``goldens_dir``.
+    """
     return goldens_dir / f"{output}.jsonl", goldens_dir / f"{output}.schema.json"
 
 
@@ -77,15 +183,16 @@ def write_golden(
 
     Args:
         goldens_dir: The goldens directory, created if needed.
-        output: The output name.
+        output: The output, ``name`` or ``name/sub/path``; a sub-path's
+            goldens go in a subdirectory.
         schema: The schema snapshot.
         rows: Sorted, normalized rows.
 
     Returns:
         Whether either file's content changed.
     """
-    goldens_dir.mkdir(parents=True, exist_ok=True)
     rows_path, schema_path = golden_paths(goldens_dir, output)
+    rows_path.parent.mkdir(parents=True, exist_ok=True)
     changed = False
     for path, text in (
         (rows_path, render_rows(rows)),
@@ -151,6 +258,15 @@ class RowChange:
     key: dict[str, object]
     columns: dict[str, tuple[object, object]]
 
+    @property
+    def paths(self) -> list[PathChange]:
+        """The differing leaf paths, column by column."""
+        return [
+            change
+            for column, (old, new) in self.columns.items()
+            for change in leaf_changes(old, new, column)
+        ]
+
 
 @dataclass
 class GoldenDiff:
@@ -215,16 +331,20 @@ class GoldenDiff:
             key = ", ".join(
                 f"{k}={_clip(canonical_json(v))}" for k, v in change.key.items()
             )
-            values = "; ".join(
-                f"{column}: {_clip(canonical_json(old))} -> {_clip(canonical_json(new))}"
-                for column, (old, new) in change.columns.items()
-            )
+            paths = change.paths
+            values = "; ".join(path.describe() for path in paths[:PATHS_PER_ROW])
+            if len(paths) > PATHS_PER_ROW:
+                values += f"; ... and {len(paths) - PATHS_PER_ROW} more paths"
             lines.append(f"  ~ {key}: {values}")
         _more(lines, self.changed, limit, "changed rows")
         return "\n".join(lines)
 
     def to_dict(self, limit: int = 50) -> dict[str, object]:
-        """A JSON-serializable report, with at most *limit* rows per category."""
+        """A JSON-serializable report.
+
+        Shows at most *limit* rows per category, and at most *limit* leaf
+        paths per changed row; ``path_count`` has the full number.
+        """
         return {
             "output": self.output,
             "matches": self.matches,
@@ -240,6 +360,8 @@ class GoldenDiff:
                         column: {"golden": old, "actual": new}
                         for column, (old, new) in change.columns.items()
                     },
+                    "paths": [path.to_dict() for path in change.paths[:limit]],
+                    "path_count": len(change.paths),
                 }
                 for change in self.changed[:limit]
             ],

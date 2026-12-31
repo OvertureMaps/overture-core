@@ -9,6 +9,7 @@ from overture_testkit.scenario import (
     find_scenarios,
     is_scenario_file,
     load_scenario,
+    split_output_ref,
 )
 
 from .helpers import write_fixture, write_scenario
@@ -217,6 +218,109 @@ def test_param_validation(tmp_path, value, message):
     exc = error(tmp_path, text)
     assert exc.field == "stages[0].params.p"
     assert message in exc.detail
+
+
+def test_output_sub_paths(tmp_path):
+    scenario = load(
+        tmp_path,
+        """
+        version: 1
+        name: bundle
+        stages:
+          - id: write
+            job: m:C
+            params:
+              output_base_uri: output:bundle
+              output_data_uri: output:bundle/data
+              partition_uri: output:bundle/data/type=place_v2.1
+          - id: read
+            job: m:C
+            params:
+              input_uri: stage:write.output_data_uri
+              out: output:other/nested/dir
+        expect:
+          bundle: {}
+          bundle/data: {key: id}
+          bundle/metadata: {format: json}
+          other/nested/dir: {}
+        """,
+    )
+    write, read = scenario.stages
+    assert write.params["output_base_uri"] == OutputBinding("bundle")
+    assert write.params["output_data_uri"] == OutputBinding("bundle", "data")
+    assert write.params["output_data_uri"].ref == "bundle/data"
+    assert read.params["out"] == OutputBinding("other", "nested/dir")
+    assert scenario.outputs == [
+        "bundle",
+        "bundle/data",
+        "bundle/data/type=place_v2.1",
+        "other/nested/dir",
+    ]
+    assert list(scenario.expect) == [
+        "bundle",
+        "bundle/data",
+        "bundle/metadata",
+        "other/nested/dir",
+    ]
+    assert scenario.expect["bundle/data"].key == ("id",)
+    assert split_output_ref("a/b_1/c-2/d=3/e.f") == ("a", "b_1/c-2/d=3/e.f")
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ('"output:bundle/"', "empty segment"),
+        ('"output:bundle//data"', "empty segment"),
+        ('"output:/abs/data"', "must not be an absolute path"),
+        ('"output:bundle/../escape"', "'.' or '..' segments"),
+        ('"output:bundle/./data"', "'.' or '..' segments"),
+        ('"output:bundle/.hidden"', "must start with a letter"),
+        ('"output:bundle/a b"', "contain only letters"),
+        ('"output:bundle/a\\\\b"', "contain only letters"),
+        ('"output:9bad/data"', "invalid output name"),
+    ],
+)
+def test_output_sub_path_validation(tmp_path, value, message):
+    exc = error(
+        tmp_path,
+        f"""
+        version: 1
+        name: x
+        stages:
+          - id: a
+            job: m:C
+            params:
+              p: {value}
+        """,
+    )
+    assert exc.field == "stages[0].params.p"
+    assert message in exc.detail
+
+
+def test_output_sub_path_rules(tmp_path):
+    base = """
+    version: 1
+    name: x
+    stages:
+      - id: a
+        job: m:C
+        params: {{one: "output:bundle/data", two: "{value}"}}
+    expect:
+      {expect}: {{}}
+    """
+    exc = error(tmp_path, base.format(value="output:bundle/data", expect="bundle"))
+    assert "output 'bundle/data' is already bound" in exc.detail
+    exc = error(tmp_path, base.format(value="plain", expect="elsewhere/data"))
+    assert exc.field == "expect.elsewhere/data"
+    assert "no stage binds output 'elsewhere' (outputs: bundle/data)" in exc.detail
+    exc = error(tmp_path, base.format(value="plain", expect="bundle/../x"))
+    assert exc.field == "expect.bundle/../x"
+    assert "'..' segments" in exc.detail
+    exc = error(tmp_path, base.format(value="plain", expect="1"))
+    assert exc.field == "expect.1"
+    assert "no stage binds output 1" in exc.detail
+    ok = load(tmp_path, base.format(value="output:bundle", expect="bundle"))
+    assert ok.outputs == ["bundle/data", "bundle"]
 
 
 def test_stage_binding_rules(tmp_path):

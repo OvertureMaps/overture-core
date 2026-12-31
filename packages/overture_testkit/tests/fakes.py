@@ -201,6 +201,20 @@ class CopyJob:
         return FakeResult(True)
 
 
+class BundleJob:
+    """Writes a bundle: rows under data/, a status record at the root."""
+
+    def __init__(self):
+        self.spark = None
+
+    def run(self, params):
+        base = params["output_base_uri"]
+        data = params.get("output_data_uri") or f"{base}/data"
+        write_fake_output(data, [{"id": 2}, {"id": 1}], [field_of("id", "integer")])
+        write_fake_output(base, [{"status": "success"}], [field_of("status")])
+        return FakeResult(True)
+
+
 class FailingJob:
     def __init__(self):
         self.spark = None

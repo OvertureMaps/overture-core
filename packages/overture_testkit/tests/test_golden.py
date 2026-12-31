@@ -4,12 +4,16 @@ import pytest
 
 from overture_testkit.errors import GoldenError
 from overture_testkit.golden import (
+    ABSENT,
+    PATHS_PER_ROW,
     GoldenDiff,
+    PathChange,
     RowChange,
     check_unique_keys,
     compare_output,
     diff_schema,
     golden_paths,
+    leaf_changes,
     read_golden,
     render_rows,
     write_golden,
@@ -111,8 +115,97 @@ def test_keyed_diff():
                 "name": {"golden": "b", "actual": "B"},
                 "score": {"golden": 2.0, "actual": 2.5},
             },
+            "paths": [
+                {"path": "name", "golden": "b", "actual": "B"},
+                {"path": "score", "golden": 2.0, "actual": 2.5},
+            ],
+            "path_count": 2,
         }
     ]
+
+
+def test_nested_changes_report_leaf_paths():
+    long_text = "x" * 400
+    golden: list[dict[str, object]] = [
+        {
+            "id": 1,
+            "sources": [
+                {"dataset": "meta", "resource": "places", "note": long_text},
+                {"dataset": "meta", "resource": "operating_status_signal"},
+            ],
+            "names": {"primary": "Cafe", "rules": [{"value": "A"}]},
+            "attrs": {"opening hours": "9-5", "1": "x"},
+            "tags": ["a", "b"],
+            "point": {"x": 1.0},
+        }
+    ]
+    actual: list[dict[str, object]] = [
+        {
+            "id": 1,
+            "sources": [
+                {"dataset": "meta", "resource": "places", "note": long_text},
+                {"dataset": "meta", "resource": "operating_status_feed"},
+                {"dataset": "osm", "resource": "nodes"},
+            ],
+            "names": {"primary": "Café", "rules": [{"value": "A"}], "common": None},
+            "attrs": {"opening hours": "9-6", "1": "x"},
+            "tags": ["a"],
+            "point": 3,
+        }
+    ]
+    diff = compare_output("out", SCHEMA, golden, SCHEMA, actual, ["id"])
+    (change,) = diff.changed
+    assert [(p.path, p.golden, p.actual) for p in change.paths] == [
+        ('attrs["opening hours"]', "9-5", "9-6"),
+        ("names.common", ABSENT, None),
+        ("names.primary", "Cafe", "Café"),
+        ("point", {"x": 1.0}, 3),
+        ("sources[1].resource", "operating_status_signal", "operating_status_feed"),
+        ("sources[2]", ABSENT, {"dataset": "osm", "resource": "nodes"}),
+        ("tags[1]", "b", ABSENT),
+    ]
+    line = diff.summary().splitlines()[1]
+    assert line.startswith('  ~ id=1: attrs["opening hours"]: "9-5" -> "9-6"; ')
+    assert (
+        'sources[1].resource: "operating_status_signal" -> "operating_status_feed"'
+        in line
+    )
+    assert "names.common: <absent> -> null" in line
+    assert 'tags[1]: "b" -> <absent>' in line
+    assert "sources[0]" not in line and long_text not in line
+    report = diff.to_dict()["changed"]
+    assert isinstance(report, list)
+    assert report[0]["path_count"] == 7
+    assert report[0]["paths"][1] == {"path": "names.common", "actual": None}
+    assert report[0]["paths"][6] == {"path": "tags[1]", "golden": "b"}
+
+
+def test_leaf_paths_per_row_are_bounded():
+    golden: list[dict[str, object]] = [{"id": 1, "values": list(range(20))}]
+    actual: list[dict[str, object]] = [{"id": 1, "values": [v + 1 for v in range(20)]}]
+    diff = compare_output("out", SCHEMA, golden, SCHEMA, actual, ["id"])
+    line = diff.summary().splitlines()[1]
+    assert line.count("values[") == PATHS_PER_ROW
+    assert line.endswith(f"; ... and {20 - PATHS_PER_ROW} more paths")
+    report = diff.to_dict(limit=5)["changed"]
+    assert isinstance(report, list)
+    assert len(report[0]["paths"]) == 5 and report[0]["path_count"] == 20
+
+
+def test_leaf_changes_of_equal_values():
+    assert leaf_changes({"a": [1, {"b": 2}]}, {"a": [1, {"b": 2}]}, "col") == []
+    assert repr(ABSENT) == "<absent>"
+    assert PathChange("c", ABSENT, 1).to_dict() == {"path": "c", "actual": 1}
+
+
+def test_sub_path_goldens_live_in_a_subdirectory(tmp_path):
+    rows = [{"id": 1}]
+    write_golden(tmp_path / "goldens", "bundle", SCHEMA, rows)
+    write_golden(tmp_path / "goldens", "bundle/data", SCHEMA, rows)
+    assert (tmp_path / "goldens" / "bundle.jsonl").is_file()
+    assert (tmp_path / "goldens" / "bundle" / "data.jsonl").is_file()
+    assert (tmp_path / "goldens" / "bundle" / "data.schema.json").is_file()
+    assert read_golden(tmp_path / "goldens", "bundle/data") == (SCHEMA, rows)
 
 
 def test_matching_outputs():

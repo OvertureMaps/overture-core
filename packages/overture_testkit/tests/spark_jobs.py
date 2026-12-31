@@ -24,6 +24,8 @@ class PointsJob(SparkSedonaJob):
             "geometry AS wkb",
             "tags",
             "map('score', score) AS attrs",
+            "array(named_struct('resource', 'signal', 'score', score), "
+            f"named_struct('resource', 'feed', 'score', score * {scale})) AS sources",
             "current_timestamp() AS updated",
             "named_struct('seen', timestamp '2026-01-02 03:04:05', 'day', date '2026-01-02') AS meta",
         ).write.mode("overwrite").parquet(self.get_param("output_uri"))
@@ -77,6 +79,20 @@ class BundleStatusJob(SparkSedonaJob):
             f"{rows} AS rows",
             f"{str(complete).lower()} AS complete",
         ).write.mode("overwrite").parquet(self.get_param("output_uri"))
+
+
+class BundleWriterJob(SparkSedonaJob):
+    """Writes a bundle the production way: data/ and a success marker."""
+
+    def execute_job(self) -> None:
+        from overture_spark.hadoop_fs import write_text
+
+        base = self.get_param("output_base_uri").rstrip("/")
+        points = self.spark.read.parquet(self.get_param("input_uri"))
+        points.selectExpr("id", "name", "score").write.mode("overwrite").parquet(
+            self.get_param("output_data_uri")
+        )
+        write_text(self.spark, f"{base}/success", "")
 
 
 class FailingJob(SparkSedonaJob):

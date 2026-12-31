@@ -307,6 +307,17 @@ def session_warnings(spark: SparkSession, *, reused: bool = True) -> list[str]:
     return warnings
 
 
+def output_location(storage: Storage, ref: str) -> str:
+    """URI of an output reference, ``name`` or ``name/sub/path``, in a run.
+
+    A sub-path lies inside the named output's run-scoped location, in either
+    storage mode.
+    """
+    name, _, subpath = ref.partition("/")
+    base = storage.output_uri(name).rstrip("/")
+    return f"{base}/{subpath}" if subpath else base
+
+
 def _tail(text: str, lines: int = LOG_TAIL_LINES) -> str:
     return "\n".join(text.splitlines()[-lines:])
 
@@ -442,11 +453,14 @@ class LitmusRunner:
                             )
                         )
                         result.setup_seconds = time.perf_counter() - setup_started
-                        outputs = self._run_stages(spark, scenario, storage, result)
+                        self._run_stages(spark, scenario, storage, result)
                         for name, expectation in scenario.expect.items():
                             result.outputs.append(
                                 self._check_output(
-                                    spark, scenario, expectation, outputs[name]
+                                    spark,
+                                    scenario,
+                                    expectation,
+                                    output_location(storage, name),
                                 )
                             )
                     if self.config.keep:
@@ -548,8 +562,8 @@ class LitmusRunner:
         if isinstance(value, FixtureBinding):
             return storage.fixture_uri(value.path)
         if isinstance(value, OutputBinding):
-            uri = storage.output_uri(value.name)
-            outputs[value.name] = uri
+            uri = output_location(storage, value.ref)
+            outputs[value.ref] = uri
             return uri
         if isinstance(value, StageBinding):
             return copy.deepcopy(resolved[value.stage][value.param])

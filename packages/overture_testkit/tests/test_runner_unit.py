@@ -112,6 +112,45 @@ def test_missing_golden_fails_with_update_hint(tmp_path, fake_spark):
     assert "litmus update" in (result.error or "")
 
 
+BUNDLE = """
+version: 1
+name: bundle
+stages:
+  - id: write
+    job: tests.fakes:BundleJob
+    params:
+      output_base_uri: output:bundle
+{data_param}
+expect:
+  bundle: {{}}
+  bundle/data: {{key: id}}
+"""
+
+
+@pytest.mark.parametrize(
+    "data_param",
+    ["      output_data_uri: output:bundle/data", ""],
+    ids=["bound", "unbound"],
+)
+def test_output_sub_paths_resolve_inside_their_output(tmp_path, fake_spark, data_param):
+    path = write_scenario(tmp_path, BUNDLE.format(data_param=data_param))
+    result = LitmusRunner(RunnerConfig(update=True)).run(path)
+    assert result.status == "updated", result.summary()
+    params = result.stages[0].params
+    base = str(params["output_base_uri"])
+    assert base.startswith("file://") and base.endswith("/data/outputs/bundle")
+    if data_param:
+        assert params["output_data_uri"] == f"{base}/data"
+    assert [(o.name, o.uri, o.rows) for o in result.outputs] == [
+        ("bundle", base, 1),
+        ("bundle/data", f"{base}/data", 2),
+    ]
+    goldens = tmp_path / "goldens"
+    assert (goldens / "bundle.jsonl").read_text() == '{"status":"success"}\n'
+    assert (goldens / "bundle" / "data.jsonl").read_text() == '{"id":1}\n{"id":2}\n'
+    assert LitmusRunner().run(path).status == "passed"
+
+
 def test_golden_problems(tmp_path, fake_spark):
     path = scenario_dir(tmp_path, expect_copied="{key: missing_column}")
     result = LitmusRunner(RunnerConfig(update=True)).run(path)

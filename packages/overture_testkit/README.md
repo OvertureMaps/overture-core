@@ -82,8 +82,24 @@ expect:
 Parameter values are literals or bindings:
 
 - `fixture:<path>` is a path relative to the scenario directory, inside a fixture (see below). It resolves to the staged copy's URI in the active storage mode.
-- `output:<name>` resolves to a fresh run-scoped location. Output names are unique within a scenario, and `expect` keys must be output names.
+- `output:<name>` resolves to a fresh run-scoped location, and `output:<name>/<sub/path>` to a path inside it. Each reference may be bound only once, and nothing exists at it before the job writes.
 - `stage:<id>.<param>` reuses an earlier stage's resolved parameter, in the same run.
+
+Sub-paths let a scenario mirror the production bundle layout, where a job gets a bundle's root and its `data/` directory:
+
+```yaml
+stages:
+  - id: merge
+    job: overture_places.places_merge:PlacesMergeJob
+    params:
+      matched_uri: fixture:fixtures/matched/data
+      output_base_uri: output:merged                # <run>/outputs/merged
+      output_data_uri: output:merged/data           # <run>/outputs/merged/data
+expect:
+  merged/data: {key: [id]}
+```
+
+Sub-paths are POSIX-style and relative. Each segment starts with a letter, digit or `_` and contains only letters, digits, `.`, `_`, `=` and `-`, so `type=place` and `part-0.parquet` are fine. Absolute paths, empty segments (`a//b`, a trailing `/`) and `.` or `..` segments are rejected. An `expect` key names an output, `merged`, or any path inside one, `merged/data`, whether or not a parameter binds that path, so a job that only gets `output_base_uri` can still have `merged/data` compared. Both work in local and `s3` storage.
 
 Validation is strict: unknown or duplicate keys, bindings that point nowhere, unquoted dates, and literal remote URIs (`s3://`, `gs://`, `https://` and so on) are errors that name the file and field. Keep one scenario per directory, or give scenarios that share a directory their own `goldens` directory.
 
@@ -201,9 +217,17 @@ For each expected output, the testkit reads the result, normalizes it, and keeps
 - `<output>.jsonl`: one canonical JSON object per line, sorted by the key columns and then by the whole row;
 - `<output>.schema.json`: the columns, types and nullability.
 
+An expected sub-path keeps its goldens in a subdirectory: `merged/data` has `goldens/merged/data.jsonl` and `goldens/merged/data.schema.json`.
+
 Normalization sorts column names and map keys, rounds floats (NaN and infinities become strings), writes geometries as fixed-precision WKT whether they arrive as Sedona geometry, WKB or WKT, writes timestamps as ISO 8601 UTC with a `Z`, other binary values as `base64:` strings and decimals as strings, masks the `mask` columns and sorts the `sort_arrays` arrays.
 
-A comparison reports schema differences and a row diff: with `key`, rows are matched by key and each changed row lists the columns that differ, golden and actual values side by side; without it, rows are compared as a multiset. Key values must be unique. To accept a change, run `litmus update` or `pytest --litmus-update`, review the golden diff in git, and commit it. Outputs are capped at 1000 rows by default (`--max-golden-rows`, `litmus_max_golden_rows`, or `max_rows` per output).
+A comparison reports schema differences and a row diff: with `key`, rows are matched by key and each changed row lists the leaf paths that differ, golden and actual values side by side; without it, rows are compared as a multiset. Leaf paths descend into struct fields and map keys (`.name`, or `["opening hours"]` for keys that aren't identifiers) and array elements, matched by position (`[1]`), and `<absent>` marks a field or element one side lacks:
+
+```text
+~ id="cafe": confidence: 0.9688 -> 0.92; sources[1].resource: "operating_status_signal" -> "operating_status_feed"
+```
+
+A summary shows up to 10 rows per category and 8 paths per row; the JSON report keeps each changed row's whole columns, its leaf paths and their count. Key values must be unique. To accept a change, run `litmus update` or `pytest --litmus-update`, review the golden diff in git, and commit it. Outputs are capped at 1000 rows by default (`--max-golden-rows`, `litmus_max_golden_rows`, or `max_rows` per output).
 
 ## Limits
 

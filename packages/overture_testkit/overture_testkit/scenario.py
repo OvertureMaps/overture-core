@@ -6,7 +6,9 @@ Parameter values are literals or bindings:
 
 - ``fixture:<path>`` is a committed fixture, relative to the scenario's
   directory, staged for the run.
-- ``output:<name>`` is a fresh, run-scoped location for the job to write.
+- ``output:<name>`` is a fresh, run-scoped location for the job to write, and
+  ``output:<name>/<sub/path>`` a path inside it, so a job can get both a
+  bundle's root and its ``data/`` directory.
 - ``stage:<id>.<param>`` reuses an earlier stage's resolved parameter.
 
 Validation rejects unknown keys, duplicate keys, bindings that point nowhere,
@@ -45,6 +47,7 @@ DEFAULT_FLOAT_PRECISION = 6
 DEFAULT_WKT_PRECISION = 7
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+_SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._=-]*$")
 _PARAM_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
 _JOB = re.compile(
     r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*$"
@@ -76,10 +79,55 @@ class OutputBinding:
     """An ``output:`` binding.
 
     Attributes:
-        name: Output name, unique within the scenario.
+        name: Output name; its run-scoped location is shared by every binding
+            with the same name.
+        subpath: POSIX path inside the output's location, or ``""`` for the
+            location itself.
     """
 
     name: str
+    subpath: str = ""
+
+    @property
+    def ref(self) -> str:
+        """``name``, or ``name/subpath``; unique within the scenario."""
+        return f"{self.name}/{self.subpath}" if self.subpath else self.name
+
+
+def split_output_ref(ref: str) -> tuple[str, str]:
+    """Split and validate an output reference, ``name`` or ``name/sub/path``.
+
+    Args:
+        ref: The reference, without the ``output:`` prefix.
+
+    Returns:
+        The output name and the sub-path, which is ``""`` when there is none.
+
+    Raises:
+        ValueError: If the name is invalid, or the sub-path is absolute or has
+            an empty, ``.`` or ``..`` segment or other characters than letters,
+            digits, ``.``, ``_``, ``=`` and ``-``.
+    """
+    if ref.startswith("/"):
+        raise ValueError(f"output reference {ref!r} must not be an absolute path")
+    name, slash, subpath = ref.partition("/")
+    if not _IDENTIFIER.match(name):
+        raise ValueError(f"invalid output name {name!r}")
+    if not slash:
+        return name, ""
+    for segment in subpath.split("/"):
+        if not segment:
+            raise ValueError(f"output sub-path {subpath!r} has an empty segment")
+        if segment in (".", ".."):
+            raise ValueError(
+                f"output sub-path {subpath!r} must not contain '.' or '..' segments"
+            )
+        if not _SEGMENT.match(segment):
+            raise ValueError(
+                f"output sub-path segment {segment!r} must start with a letter, "
+                "digit or '_' and contain only letters, digits, '.', '_', '=' and '-'"
+            )
+    return name, subpath
 
 
 @dataclass(frozen=True)
@@ -129,7 +177,8 @@ class Expectation:
     """How to read, normalize and compare one output with its goldens.
 
     Attributes:
-        output: The output name.
+        output: The output, ``name`` or ``name/sub/path``; any path inside a
+            bound output's location, whether or not a parameter binds it.
         key: Columns that identify a row; enables keyed diffs.
         ignore: Columns dropped before comparison.
         mask: Columns whose non-null values are replaced with ``<masked>``.
@@ -191,8 +240,8 @@ class Scenario:
 
     @property
     def outputs(self) -> list[str]:
-        """Output names, in the order the stages bind them."""
-        return [b.name for b in self.bindings() if isinstance(b, OutputBinding)]
+        """Output references (``name`` or ``name/sub/path``), in binding order."""
+        return [b.ref for b in self.bindings() if isinstance(b, OutputBinding)]
 
     @property
     def fixtures(self) -> list[str]:
@@ -421,7 +470,7 @@ class _Parser:
         goldens = self.relative_dir(top.get("goldens", "goldens"), "goldens")
         stages = self.stages(top["stages"])
         outputs = [
-            b.name
+            b
             for stage in stages
             for value in stage.params.values()
             for b in _iter_bindings(value)
@@ -520,15 +569,17 @@ class _Parser:
         if text.startswith("fixture:"):
             return self.fixture(text[len("fixture:") :], field_path)
         if text.startswith("output:"):
-            name = text[len("output:") :]
-            if not _IDENTIFIER.match(name):
-                raise self.error(field_path, f"invalid output name {name!r}")
-            if name in outputs:
+            ref = text[len("output:") :]
+            try:
+                name, subpath = split_output_ref(ref)
+            except ValueError as exc:
+                raise self.error(field_path, str(exc)) from exc
+            if ref in outputs:
                 raise self.error(
-                    field_path, f"output {name!r} is already bound by another parameter"
+                    field_path, f"output {ref!r} is already bound by another parameter"
                 )
-            outputs.add(name)
-            return OutputBinding(name)
+            outputs.add(ref)
+            return OutputBinding(name, subpath)
         if text.startswith("stage:"):
             reference = text[len("stage:") :]
             stage_id, dot, param = reference.partition(".")
@@ -568,20 +619,31 @@ class _Parser:
             )
         return FixtureBinding(normalized)
 
-    def expectations(self, value: object, outputs: list[str]) -> dict[str, Expectation]:
+    def expectations(
+        self, value: object, outputs: list[OutputBinding]
+    ) -> dict[str, Expectation]:
         if value is None:
             return {}
         if not isinstance(value, dict):
             raise self.error("expect", "must be a mapping of output name to settings")
+        names = {binding.name for binding in outputs}
+        known = ", ".join(dict.fromkeys(binding.ref for binding in outputs)) or "none"
         expectations: dict[str, Expectation] = {}
-        for name, settings in value.items():
-            where = f"expect.{name}"
-            if not isinstance(name, str) or name not in outputs:
-                known = ", ".join(outputs) or "none"
+        for ref, settings in value.items():
+            where = f"expect.{ref}"
+            if not isinstance(ref, str):
+                raise self.error(
+                    where, f"no stage binds output {ref!r} (outputs: {known})"
+                )
+            try:
+                name, _ = split_output_ref(ref)
+            except ValueError as exc:
+                raise self.error(where, str(exc)) from exc
+            if name not in names:
                 raise self.error(
                     where, f"no stage binds output {name!r} (outputs: {known})"
                 )
-            expectations[name] = self.expectation(name, settings, where)
+            expectations[ref] = self.expectation(ref, settings, where)
         return expectations
 
     def expectation(self, name: str, settings: object, where: str) -> Expectation:

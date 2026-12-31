@@ -189,9 +189,17 @@ def test_mismatch_shows_keyed_diff_then_update_fixes_it(scenario):
         {"id": 2},
         {"id": 3},
     ]
-    assert buffered.diff.changed[0].columns == {"score": (0.333333, 0.666667)}
+    changed = buffered.diff.changed[0]
+    assert set(changed.columns) == {"score", "sources"}
+    assert [(p.path, p.golden, p.actual) for p in changed.paths] == [
+        ("score", 0.333333, 0.666667),
+        ("sources[1].score", 0.333333, 0.666667),
+    ]
     text = result.summary()
-    assert "~ id=1: score: 0.333333 -> 0.666667" in text
+    assert (
+        "~ id=1: score: 0.333333 -> 0.666667; sources[1].score: 0.333333 -> 0.666667"
+        in text
+    )
     assert "output 'summary': 1 added, 1 removed" in text
 
     updated = LitmusRunner(RunnerConfig(update=True)).run(path)
@@ -235,6 +243,48 @@ expect:
         golden
         == '{"bundle_type":"theme_stage","complete":true,"rows":5,"status":"success"}\n'
     )
+
+
+@pytest.mark.parametrize("storage", ["local", "s3"])
+def test_output_sub_paths_mirror_a_bundle(scenario, storage, tmp_path):
+    path = scenario(
+        """
+version: 1
+name: bundle-writer
+stages:
+  - id: write
+    job: tests.spark_jobs:BundleWriterJob
+    params:
+      input_uri: fixture:fixtures/points
+      output_base_uri: output:bundle
+      output_data_uri: output:bundle/data
+  - id: read
+    job: tests.spark_jobs:SummaryJob
+    params:
+      input_uri: stage:write.output_data_uri
+      output_uri: output:summary
+expect:
+  bundle/data: {key: id}
+  summary: {format: json}
+"""
+    )
+    config = RunnerConfig(
+        update=True, storage=storage, keep=True, run_root=tmp_path / "runs"
+    )
+    result = LitmusRunner(config).run(path)
+    assert result.ok, result.summary()
+    params = result.stages[0].params
+    assert params["output_data_uri"] == f"{params['output_base_uri']}/data"
+    assert result.outputs[0].rows == 5
+    golden = path.parent / "goldens" / "bundle" / "data.jsonl"
+    assert golden.read_text().splitlines()[0] == '{"id":0,"name":"place 0","score":0.0}'
+    run_dir = Path(result.run_dir or "")
+    if storage == "s3":
+        markers = list((run_dir / "s3").rglob("outputs/bundle/success"))
+    else:
+        markers = list((run_dir / "data" / "outputs" / "bundle").glob("success"))
+    assert len(markers) == 1
+    assert LitmusRunner(RunnerConfig(storage=storage)).run(path).status == "passed"
 
 
 def test_failed_job_keeps_its_exception(scenario):
