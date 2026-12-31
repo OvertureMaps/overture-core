@@ -1,7 +1,7 @@
 """Tests for Athena DDL generation and S3 Hive partition discovery."""
 
 import io
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -238,6 +238,14 @@ class TestRunQuery:
         with pytest.raises(TimeoutError):
             run_query("select 1", timeout_seconds=0, client=athena)
         athena.stop_query_execution.assert_called_once_with(QueryExecutionId="q1")
+
+    def test_poll_sleep_stops_at_timeout(self) -> None:
+        athena = _athena("RUNNING", "RUNNING")
+        with patch("overture_core.cloud.aws.athena.time") as clock:
+            clock.monotonic.side_effect = [0.0, 0.0, 1.0]
+            with pytest.raises(TimeoutError):
+                run_query("select 1", timeout_seconds=1, poll_seconds=60, client=athena)
+        clock.sleep.assert_called_once_with(1.0)
 
     def test_interrupt_cancels(self) -> None:
         athena = _athena()

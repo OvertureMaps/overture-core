@@ -63,6 +63,7 @@ def build_glue_table_input(
         "Name": table_name,
         "TableType": "EXTERNAL_TABLE",
         "Parameters": {"EXTERNAL": "TRUE", "classification": "parquet"},
+        "PartitionKeys": [],
         "StorageDescriptor": {
             "Columns": columns,
             "Location": s3_uri.rstrip("/") + "/",

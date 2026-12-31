@@ -92,7 +92,9 @@ def arrow_type_to_glue(dtype: pa.DataType) -> str:
     """Map a PyArrow DataType to a Glue catalog column type string.
 
     Differs from `arrow_type_to_athena` in keeping ``tinyint`` and
-    ``smallint``, and in leaving struct field names unquoted.
+    ``smallint``, leaving struct field names unquoted, and rejecting unknown
+    types instead of declaring them ``string``. Dictionary types map to their
+    value type.
 
     Raises:
         ValueError: If the type has no Athena equivalent, or a struct field
@@ -104,6 +106,12 @@ def arrow_type_to_glue(dtype: pa.DataType) -> str:
 def _arrow_type(dtype: pa.DataType, *, glue: bool) -> str:
     import pyarrow as pa
 
+    if glue and pa.types.is_dictionary(dtype):
+        return _arrow_type(dtype.value_type, glue=glue)
+    if glue and pa.types.is_fixed_size_list(dtype):
+        return f"array<{_arrow_type(dtype.value_type, glue=glue)}>"
+    if glue and pa.types.is_fixed_size_binary(dtype):
+        return "binary"
     if pa.types.is_boolean(dtype):
         return "boolean"
     if glue and pa.types.is_int8(dtype):
@@ -155,6 +163,8 @@ def _arrow_type(dtype: pa.DataType, *, glue: bool) -> str:
             f"map<{_arrow_type(dtype.key_type, glue=glue)},"
             f"{_arrow_type(dtype.item_type, glue=glue)}>"
         )
+    if glue:
+        raise ValueError(f"No Glue column type for Arrow type {dtype}")
     return "string"
 
 
@@ -428,14 +438,16 @@ def run_query(
             if finished:
                 reason = status.get("StateChangeReason", "no reason given")
                 raise RuntimeError(f"Athena query {execution_id} {state}: {reason}")
-            if (
-                timeout_seconds is not None
-                and time.monotonic() - started >= timeout_seconds
-            ):
-                raise TimeoutError(
-                    f"Athena query {execution_id} still {state} after {timeout_seconds}s"
-                )
-            time.sleep(poll_seconds)
+            delay = poll_seconds
+            if timeout_seconds is not None:
+                remaining = timeout_seconds - (time.monotonic() - started)
+                if remaining <= 0:
+                    raise TimeoutError(
+                        f"Athena query {execution_id} still {state} "
+                        f"after {timeout_seconds}s"
+                    )
+                delay = min(delay, remaining)
+            time.sleep(delay)
     except BaseException:
         if not finished:
             _stop_query(athena, execution_id)

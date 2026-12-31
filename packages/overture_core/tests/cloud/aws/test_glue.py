@@ -16,6 +16,23 @@ def test_glue_types_keep_small_ints_and_bare_struct_names() -> None:
     assert arrow_type_to_athena(dtype) == "array<struct<`a`:int,`b`:int>>"
 
 
+@pytest.mark.parametrize(
+    ("dtype", "glue"),
+    [
+        (pa.dictionary(pa.int32(), pa.string()), "string"),
+        (pa.list_(pa.float64(), 2), "array<double>"),
+        (pa.binary(16), "binary"),
+    ],
+)
+def test_glue_types_map_storage_variants(dtype, glue: str) -> None:
+    assert arrow_type_to_glue(dtype) == glue
+
+
+def test_glue_types_reject_unsupported_types() -> None:
+    with pytest.raises(ValueError, match="No Glue column type"):
+        arrow_type_to_glue(pa.list_(pa.duration("us")))
+
+
 def test_glue_types_reject_unsafe_struct_names() -> None:
     with pytest.raises(ValueError, match="struct field"):
         arrow_type_to_glue(pa.struct([("a:int,b", pa.string())]))
