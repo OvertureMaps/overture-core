@@ -1,0 +1,110 @@
+[project]
+name = "overture-testkit"
+dynamic = ["version"]
+description = "Run production Spark jobs locally on tiny committed fixtures and compare their output with goldens."
+authors = [
+    {name = "Overture Maps Foundation"}
+]
+license = "MIT"
+license-files = ["LICENSE"]
+readme = "README.md"
+requires-python = ">=3.11"
+keywords = ["overture", "overturemaps", "spark", "testing", "pytest"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: Pytest",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: Software Development :: Testing",
+    "Typing :: Typed",
+]
+# Spark and Sedona are deliberately absent: consumers bring their own pinned
+# Spark stack, and the testkit imports pyspark only when it needs a session.
+# 1.7.1 is the overture-spark floor tf-data-platform pins; nothing newer is used.
+dependencies = [
+    "overture-spark>=1.7.1",
+    "PyYAML>=6.0.1",
+    # Geometry normalization; 2.0.4 is the first shapely that imports with NumPy 2.
+    "shapely>=2.0.4",
+]
+
+[project.urls]
+Homepage = "https://github.com/OvertureMaps/overture-core"
+Source = "https://github.com/OvertureMaps/overture-core/tree/main/packages/overture_testkit"
+Issues = "https://github.com/OvertureMaps/overture-core/issues"
+
+[project.scripts]
+litmus = "overture_testkit.cli:main"
+
+[project.entry-points.pytest11]
+litmus = "overture_testkit.pytest_plugin"
+
+[project.optional-dependencies]
+# `storage: s3` runs an in-process S3-compatible endpoint on loopback and
+# uploads fixtures to it with boto3.
+s3 = [
+    "boto3>=1.28",
+    "moto[server]>=5.0.25",
+]
+# Test-only: the testkit's own Spark integration tests, run in the SQL Engines
+# workflow. Consumers install their own pyspark and apache-sedona instead.
+sql-spark = [
+    "overture-spark[sql-spark]>=1.7.1",
+    "overture-testkit[s3]",
+]
+dev = [
+    "pytest>=9.1.1",
+    "pytest-cov>=7.0.0",
+    "overture-testkit[s3]",
+]
+
+[build-system]
+requires = ["setuptools>=77.0.3", "setuptools_scm>=8.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["overture_testkit*"]
+
+[tool.setuptools.package-data]
+"overture_testkit" = ["py.typed"]
+
+[tool.setuptools_scm]
+root = "../.."
+tag_regex = "^overture_testkit-v(?P<version>.*)$"
+git_describe_command = "git describe --dirty --tags --long --match 'overture_testkit-v*'"
+# PyPI (and Test PyPI) rejects local version identifiers (the "+g<hash>"
+# suffix setuptools_scm appends between tags), so drop it. Only affects
+# unreleased/dirty builds (e.g. the workflow_dispatch smoke test) — a real
+# release always builds from a clean tag.
+local_scheme = "no-local-version"
+
+[tool.uv.sources]
+overture-spark = { path = "../overture_spark" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "spark: requires a real Spark/Sedona session (overture-testkit[sql-spark]); run via the sql-engines CI workflow, not routine local pytest.",
+]
+
+[tool.coverage.run]
+source = ["overture_testkit"]
+
+[tool.coverage.report]
+fail_under = 95
+show_missing = true
+
+[tool.semantic_release]
+commit_parser = "conventional-monorepo"
+tag_format = "overture_testkit-v{version}"
+allow_zero_version = true
+
+# path_filters (relative to this directory, since the release workflow cds
+# here) is what attributes a commit to this package: PSR checks the commit's
+# actual changed files, not its scope.
+[tool.semantic_release.commit_parser_options]
+path_filters = ["."]
+# Floor every recognized type at a patch bump; 2 == LevelBump.PATCH.
+default_bump_level = 2

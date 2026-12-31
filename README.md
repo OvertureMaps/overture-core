@@ -20,13 +20,14 @@ A monorepo of independently versioned, independently published packages. Each di
 | [`overture_core`](packages/overture_core) | Shared, framework-agnostic business logic: helpers and portable job classes. | [![PyPI](https://img.shields.io/pypi/v/overture-core?color=4051CC&labelColor=001A39)](https://pypi.org/project/overture-core/) |
 | [`overture_serverless`](packages/overture_serverless) | Base classes for portable, framework-agnostic serverless jobs. | [![PyPI](https://img.shields.io/pypi/v/overture-serverless?color=4051CC&labelColor=001A39)](https://pypi.org/project/overture-serverless/) |
 | [`overture_spark`](packages/overture_spark) | Portable, framework-agnostic Spark job runtime helpers. | [![PyPI](https://img.shields.io/pypi/v/overture-spark?color=4051CC&labelColor=001A39)](https://pypi.org/project/overture-spark/) |
+| [`overture_testkit`](packages/overture_testkit) | Run production Spark jobs locally on tiny fixtures and compare their output with goldens (Litmus). | [![PyPI](https://img.shields.io/pypi/v/overture-testkit?color=4051CC&labelColor=001A39)](https://pypi.org/project/overture-testkit/) |
 
 ```mermaid
 %%{init: {"theme": "dark", "flowchart": {"padding": 14}, "themeVariables": {"fontSize": "14px", "fontFamily": "Montserrat, Arial, sans-serif", "mainBkg": "#001A39", "nodeBorder": "#0EC1BD", "lineColor": "#4051CC", "clusterBkg": "#14205A", "clusterBorder": "#4051CC", "primaryTextColor": "#FFFFFF", "edgeLabelBackground": "#001A39"}}}%%
 flowchart LR
     classDef default rx:8,ry:8,stroke-width:0.75px
     C[overture_core] -->|depends on| S[overture_serverless]
-    P[overture_spark]
+    T[overture_testkit] -->|depends on| P[overture_spark]
 ```
 
 ## What lives here (and what doesn't)
@@ -41,7 +42,7 @@ Does **not** belong here:
 
 ## CI
 
-- **PR:** [Test Python](.github/workflows/test_python.yml) and [Lint](.github/workflows/lint.yml) cover every package that matches the shape above; no workflow edits are needed when one is added. [SQL Engines](.github/workflows/sql_engines.yml) runs the Spark/Trino suites, and [MWAA Compatibility](.github/workflows/mwaa_compat.yml) checks that `overture_core` still installs under MWAA's pinned constraints.
+- **PR:** [Test Python](.github/workflows/test_python.yml) and [Lint](.github/workflows/lint.yml) cover every package that matches the shape above; no workflow edits are needed when one is added. [SQL Engines](.github/workflows/sql_engines.yml) runs the Spark/Trino suites, including `overture_testkit`'s Litmus scenarios, and [MWAA Compatibility](.github/workflows/mwaa_compat.yml) checks that `overture_core` still installs under MWAA's pinned constraints.
 - **Merge to main:** [Publish Python Packages](.github/workflows/publish_packages.yml) releases each changed package. PR titles must be Conventional Commits because PRs are squash-merged and the title decides the version bump.
 
 ## Local development

@@ -29,3 +29,9 @@ repos:
         language: system
         files: ^(packages/overture_spark/|ty\.toml$)
         pass_filenames: false
+      - id: ty-overture-testkit
+        name: ty (overture_testkit)
+        entry: uv run ty check --project packages/overture_testkit --config-file ty.toml --python packages/overture_testkit/.venv
+        language: system
+        files: ^(packages/overture_testkit/|ty\.toml$)
+        pass_filenames: false

@@ -6,12 +6,14 @@
 #   real engines, not just DuckDB's ANSI-SQL stand-in (see test_uuids_sql.py).
 # - overture_spark's `spark`-marked tests (packages/overture_spark/tests),
 #   which exercise a real Spark/Sedona session via the `sql-spark` extra.
+# - overture_testkit's `spark`-marked tests, which run Litmus scenarios on a
+#   real local Sedona session, also via its `sql-spark` extra.
 #
-# Both are too heavy to run on every PR to the repo, so this workflow only
-# triggers when either package's source/tests change, and detect-changes
-# further narrows which jobs actually run: a PR touching only one package
-# doesn't pay for the other package's JVM/Trino cost, even though both live
-# under this one workflow file.
+# They are too heavy to run on every PR to the repo, so this workflow only
+# triggers when one of those packages' source/tests change, and
+# detect-changes further narrows which jobs actually run: a PR touching only
+# one package doesn't pay for another package's JVM/Trino cost, even though
+# they all live under this one workflow file.
 
 name: SQL Engines
 
@@ -25,6 +27,7 @@ on:
       - packages/overture_core/pyproject.toml
       - packages/overture_core/uv.lock
       - packages/overture_spark/**
+      - packages/overture_testkit/**
       - packages/overture_core/overture_core/test_area.py
       - .github/workflows/sql_engines.yml
   push:
@@ -37,6 +40,7 @@ on:
       - packages/overture_core/pyproject.toml
       - packages/overture_core/uv.lock
       - packages/overture_spark/**
+      - packages/overture_testkit/**
       - packages/overture_core/overture_core/test_area.py
       - .github/workflows/sql_engines.yml
   workflow_dispatch:
@@ -58,6 +62,7 @@ jobs:
       overture_core: ${{ steps.changed.outputs.overture_core_any_changed }}
       overture_core_trino: ${{ steps.changed.outputs.overture_core_trino_any_changed }}
       overture_spark: ${{ steps.changed.outputs.overture_spark_any_changed }}
+      overture_testkit: ${{ steps.changed.outputs.overture_testkit_any_changed }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,6 +93,14 @@ jobs:
             overture_spark:
               - packages/overture_spark/**
               # overture_spark.test_area builds its SQL on this module.
+              - packages/overture_core/overture_core/test_area.py
+              - .github/workflows/sql_engines.yml
+            overture_testkit:
+              - packages/overture_testkit/**
+              # The testkit builds its sessions with overture_spark and runs
+              # SparkSedonaJob subclasses, which use test_area.
+              - packages/overture_spark/overture_spark/**
+              - packages/overture_spark/pyproject.toml
               - packages/overture_core/overture_core/test_area.py
               - .github/workflows/sql_engines.yml
 
@@ -234,6 +247,64 @@ jobs:
         working-directory: packages/overture_spark
         run: uv run pytest -v --cov --cov-report=term-missing --cov-fail-under=95
 
+  spark-overture-testkit:
+    name: spark (overture_testkit, ${{ matrix.resolution }})
+    needs: detect-changes
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.detect-changes.outputs.overture_testkit == 'true')
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # `lowest-direct` exercises the floor of each declared bound (e.g.
+        # moto[server]>=5.0.25, boto3>=1.28); `highest` is the locked set.
+        resolution: [highest, lowest-direct]
+    permissions:
+      contents: read # checkout
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # setuptools-scm needs tag history to resolve the version
+          persist-credentials: false
+
+      - name: Install Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: packages/overture_testkit/.python-version
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        working-directory: packages/overture_testkit
+        run: |
+          if [ "$RESOLUTION" = "highest" ]; then
+            uv sync --extra dev --extra sql-spark
+          else
+            uv sync --upgrade --resolution "$RESOLUTION" --extra dev --extra sql-spark
+          fi
+        env:
+          RESOLUTION: ${{ matrix.resolution }}
+
+      # The test session starts online and records its JVM dependencies, so
+      # the offline `litmus run` subprocess test finds them. `coverage run`
+      # rather than `pytest --cov`: pytest imports the package's pytest11
+      # plugin before pytest-cov starts measuring. The floor is set in
+      # pyproject.toml's [tool.coverage.report].
+      - name: Run tests
+        working-directory: packages/overture_testkit
+        run: |
+          uv run coverage run -m pytest -v
+          uv run coverage report --show-missing
+
   # Rollup status job - required in branch protection
   rollup-sql-engines-status:
     name: rollup-sql-engines-status
@@ -244,6 +315,7 @@ jobs:
       - spark
       - trino
       - spark-overture-spark
+      - spark-overture-testkit
     if: always()
     steps:
       - uses: lowlydba/are-we-good@6b10e5f2697555fbaf7f8f37ce38d4454c954a4c # v1.2.2
