@@ -13,15 +13,22 @@ Use the ``litmus`` command, the pytest plugin, or ``LitmusRunner`` directly::
     runner = LitmusRunner(RunnerConfig(), spark=my_session)
     result = runner.run("scenarios/merge.litmus.yaml")
     assert result.ok, result.summary()
+
+Real-data fixtures are extracted from pinned sources, and refreshed from
+their recorded provenance, with ``litmus fixture extract`` and
+``litmus fixture refresh`` or ``overture_testkit.extract``.
 """
 
 from overture_testkit.errors import (
+    EngineError,
+    ExtractError,
     FixtureError,
     GoldenError,
     LitmusError,
     NetworkBlockedError,
     ScenarioError,
     SetupError,
+    SourceChangedError,
     StageFailedError,
 )
 from overture_testkit.results import RunReport, ScenarioResult
@@ -30,6 +37,8 @@ from overture_testkit.scenario import Scenario, load_scenario
 from overture_testkit.session import get_session
 
 __all__ = [
+    "EngineError",
+    "ExtractError",
     "FixtureError",
     "GoldenError",
     "LitmusError",
@@ -41,6 +50,7 @@ __all__ = [
     "ScenarioError",
     "ScenarioResult",
     "SetupError",
+    "SourceChangedError",
     "StageFailedError",
     "get_session",
     "load_scenario",

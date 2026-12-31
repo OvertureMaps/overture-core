@@ -95,6 +95,18 @@ class BundleWriterJob(SparkSedonaJob):
         write_text(self.spark, f"{base}/success", "")
 
 
+class PlaceNamesJob(SparkSedonaJob):
+    """Reads an extracted Overture places dataset: names and points."""
+
+    def execute_job(self) -> None:
+        places = self.spark.read.parquet(self.get_param("input_uri"))
+        places.selectExpr(
+            "id",
+            "names.primary AS name",
+            "ST_AsText(ST_GeomFromWKB(geometry)) AS point",
+        ).write.mode("overwrite").parquet(self.get_param("output_uri"))
+
+
 class FailingJob(SparkSedonaJob):
     def execute_job(self) -> None:
         self.log("checking input")

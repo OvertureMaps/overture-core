@@ -24,6 +24,9 @@ classifiers = [
 # Spark stack, and the testkit imports pyspark only when it needs a session.
 # 1.7.1 is the overture-spark floor tf-data-platform pins; nothing newer is used.
 dependencies = [
+    # overture_core.test_area validates extraction areas; 3.1.0 is the first
+    # release to ship it.
+    "overture-core>=3.1.0",
     "overture-spark>=1.7.1",
     "PyYAML>=6.0.1",
     # Geometry normalization; 2.0.4 is the first shapely that imports with NumPy 2.
@@ -48,6 +51,16 @@ s3 = [
     "boto3>=1.28",
     "moto[server]>=5.0.25",
 ]
+# `litmus fixture extract`: DuckDB filters Parquet in process, pyarrow writes
+# the fixture, and boto3 (through an fsspec filesystem) reads S3 anonymously or
+# with a profile, and drives Athena. DuckDB 1.2.0 is the first that can turn
+# off GeoParquet conversion; 1.1 returns its internal geometry format, not WKB.
+extract = [
+    "boto3>=1.28",
+    "duckdb>=1.2.0",
+    "fsspec>=2023.1.0",
+    "pyarrow>=16.0.0",
+]
 # Test-only: the testkit's own Spark integration tests, run in the SQL Engines
 # workflow. Consumers install their own pyspark and apache-sedona instead.
 sql-spark = [
@@ -57,7 +70,7 @@ sql-spark = [
 dev = [
     "pytest>=9.1.1",
     "pytest-cov>=7.0.0",
-    "overture-testkit[s3]",
+    "overture-testkit[extract,s3]",
 ]
 
 [build-system]
@@ -81,6 +94,7 @@ git_describe_command = "git describe --dirty --tags --long --match 'overture_tes
 local_scheme = "no-local-version"
 
 [tool.uv.sources]
+overture-core = { path = "../overture_core" }
 overture-spark = { path = "../overture_spark" }
 
 [tool.pytest.ini_options]

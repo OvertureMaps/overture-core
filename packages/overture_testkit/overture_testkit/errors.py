@@ -47,6 +47,27 @@ class SetupError(LitmusError):
     """Java, Spark, Sedona or the cached JVM dependencies are unavailable."""
 
 
+class ExtractError(LitmusError):
+    """A fixture extraction request or its result is invalid.
+
+    Raised for an unpinned or floating source, an invalid area, an
+    unacknowledged licence, a selection over a row limit, or a fixture
+    directory that cannot be written.
+    """
+
+
+class SourceChangedError(ExtractError):
+    """A fixture's source no longer matches what was recorded when it was extracted."""
+
+
+class EngineError(LitmusError):
+    """The extraction engine cannot read the source.
+
+    Raised when the ``extract`` extra is missing, credentials or the profile
+    are unavailable, access is denied, or a query fails.
+    """
+
+
 class StageFailedError(LitmusError):
     """A stage's job returned an unsuccessful result or could not be run.
 

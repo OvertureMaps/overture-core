@@ -412,3 +412,61 @@ def test_cli_runs_offline_in_a_fresh_process(spark, scenario, tmp_path):
     assert online.returncode == 0, online.stdout + online.stderr
     assert list((tmp_path / "empty-cache").glob("jvm-dependencies-*.json"))
     assert cli("run", str(path.parent), env=empty).returncode == 0
+
+
+EXTRACTED = """
+version: 1
+name: extracted-places
+stages:
+  - id: names
+    job: tests.spark_jobs:PlaceNamesJob
+    params:
+      input_uri: fixture:fixtures/places/data/theme=places/type=place
+      output_uri: output:names
+expect:
+  names: {key: id}
+"""
+
+
+def test_extracted_fixture_runs_and_refreshes(tmp_path):
+    import pyarrow.parquet as pq
+
+    from overture_testkit.extract import (
+        ExtractRequest,
+        extract_fixture,
+        refresh_fixture,
+    )
+
+    from .extract_data import PLACES, bundle, places
+
+    source = bundle(tmp_path / "src", {"theme=places/type=place": places(PLACES)})
+    source = source / "theme=places/type=place"
+    directory = tmp_path / "scenario"
+    fixture = directory / "fixtures" / "places"
+    request = ExtractRequest(
+        source=str(source), area="10,20,11,21", license="CDLA-Permissive-2.0"
+    )
+    extract_fixture(request, fixture)
+    path = directory / "places.litmus.yaml"
+    path.write_text(EXTRACTED)
+    updated = LitmusRunner(RunnerConfig(update=True)).run(path)
+    assert updated.status == "updated", updated.summary()
+    golden = (directory / "goldens" / "names.jsonl").read_text().splitlines()
+    assert [json.loads(line)["id"] for line in golden] == ["p1", "p2", "p3", "p5"]
+    assert json.loads(golden[0]) == {
+        "id": "p1",
+        "name": "place p1",
+        "point": "POINT (10.1 20.1)",
+    }
+    assert refresh_fixture(fixture, check=True).status == "matches"
+
+    # A place added to the source changes the goldens by exactly that place.
+    (data_file,) = source.glob("*.parquet")
+    pq.write_table(places([*PLACES, ("p6", 10.7, 20.7)]), data_file)
+    assert refresh_fixture(fixture, accept_source_change=True).status == "updated"
+    result = LitmusRunner().run(path)
+    assert result.status == "mismatch"
+    diff = result.outputs[0].diff
+    assert diff is not None
+    assert [row["id"] for row in diff.added] == ["p6"]
+    assert not (diff.removed or diff.changed or diff.schema_changes)
