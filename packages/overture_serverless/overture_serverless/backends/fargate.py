@@ -11,11 +11,14 @@ Two layers live here:
    layers the pip-install-at-run-time contract on top. It launches the
    reference runner container (``overture-python-runner``); at run time the
    container installs the requested Python packages from a pip index and
-   dispatches to the caller's job class.
+   dispatches to the caller's job class or console script.
+   :class:`PythonCliRunTaskOperator` is the console-script run step on its
+   own, for callers that wire their own register -> run -> teardown tasks.
 
 The runner container is cloud-agnostic -- it speaks a simple runner contract
-(``MODULE_NAME``, ``CLASS_NAME``, ``PYTHON_PACKAGES``, ``PIP_INDEX_URL``,
-``PARAMS`` env vars) and takes a single ``PIP_INDEX_URL``. The Python flavor
+(``PYTHON_PACKAGES`` and ``PIP_INDEX_URL``, plus either ``MODULE_NAME``,
+``CLASS_NAME`` and ``PARAMS``, or ``CLI_ENTRYPOINT`` and the container
+command) and takes a single ``PIP_INDEX_URL``. The Python flavor
 assembles that URL from CodeArtifact credentials before passing it in; a
 hypothetical GCP Cloud Run or Azure Container Apps backend would live
 alongside this file and assemble the URL from its own artifact registry.
@@ -44,15 +47,33 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
+    from airflow.sdk import Context
+
 from airflow.providers.amazon.aws.operators.ecs import EcsRunTaskOperator
 from airflow.sdk import TaskGroup, chain
 from airflow.sdk.log import mask_secret
 from typing_extensions import override
+
+try:
+    from airflow.sdk.exceptions import AirflowFailException
+except ImportError:  # Airflow 3.0
+    from airflow.exceptions import AirflowFailException
+
+# The runner's own checks, applied here so a bad value fails before a launch.
+# The version must start with a digit, so an unset param rendered as "None"
+# is rejected too.
+_CLI_ENTRYPOINT = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
+_EXACT_PIN = re.compile(
+    r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
+    r"(?:\[[A-Za-z0-9._,-]+\])?"
+    r"==[vV]?[0-9][A-Za-z0-9._+!-]*"
+)
 
 _DEFAULT_ECS_CLUSTER = "overture-python-runner"
 _DEFAULT_LOG_GROUP = "/ecs/overture-python-runner"
@@ -389,6 +410,19 @@ class _CodeArtifactPipIndexUrlEcsOperator(EcsRunTaskOperator):
         self._ca_region = codeartifact_region
         self._target_container_name = target_container_name
 
+    def _target_container(self) -> dict[str, Any]:
+        containers = self.overrides.get("containerOverrides", [])
+        target = next(
+            (c for c in containers if c.get("name") == self._target_container_name),
+            None,
+        )
+        if target is None:
+            raise ValueError(
+                f"target_container_name={self._target_container_name!r} not found "
+                f"in containerOverrides; cannot set the runner environment"
+            )
+        return target
+
     def _inject_pip_index_url(self) -> None:
         import boto3
 
@@ -406,18 +440,8 @@ class _CodeArtifactPipIndexUrlEcsOperator(EcsRunTaskOperator):
             f"/pypi/{self._ca_repo}/simple/"
         )
         mask_secret(pip_index_url)
-        containers = self.overrides.get("containerOverrides", [])
-        target = next(
-            (c for c in containers if c.get("name") == self._target_container_name),
-            None,
-        )
-        if target is None:
-            raise ValueError(
-                f"target_container_name={self._target_container_name!r} not found "
-                f"in containerOverrides; cannot inject PIP_INDEX_URL"
-            )
         # NativeEnvironment can literal_eval a JSON string back to a dict.
-        environment = target.setdefault("environment", [])
+        environment = self._target_container().setdefault("environment", [])
         for env in environment:
             if not isinstance(env.get("value"), str):
                 env["value"] = json.dumps(env["value"])
@@ -454,11 +478,133 @@ class _CodeArtifactPipIndexUrlEcsOperator(EcsRunTaskOperator):
         return result
 
 
+class PythonCliRunTaskOperator(_CodeArtifactPipIndexUrlEcsOperator):
+    """Run a package's console script on the ``runner-python`` image.
+
+    An ``EcsRunTaskOperator`` that sets ``CLI_ENTRYPOINT``,
+    ``PYTHON_PACKAGES`` and a freshly minted CodeArtifact ``PIP_INDEX_URL``
+    on the target container's override just before it launches the task.
+    Needs ``runner-python`` 1.2.0 or later.
+
+    It registers no task definition, so several instances with different
+    commands can share one. Use it directly, or bind the runner arguments
+    with ``functools.partial`` and pass it to your task builder as its run
+    operator.
+
+    The script's arguments go in the container's ``command`` override,
+    without the script name itself::
+
+        overrides={"containerOverrides": [{"name": "runner", "command": [...]}]}
+
+    ``overrides`` is templated, so the command can come from XCom. Non-string
+    arguments, such as numbers from native template rendering, are converted
+    to strings.
+
+    Args:
+        cli_entrypoint: Console script name, without paths or arguments.
+        python_packages: Space-separated exact pins (``name==version``, extras
+            allowed) installed at start. Templated.
+        codeartifact_owner: AWS account ID that owns the CodeArtifact domain.
+        codeartifact_domain: CodeArtifact domain.
+        codeartifact_repo: CodeArtifact repository within the domain.
+        codeartifact_region: AWS region of the CodeArtifact domain.
+        target_container_name: Container whose override is filled in. It must
+            have an entry in ``overrides["containerOverrides"]``.
+        kwargs: Passed on to ``EcsRunTaskOperator``.
+
+    Raises:
+        ValueError: If `cli_entrypoint` is not a bare script name. When the
+            task launches, also if `target_container_name` has no override.
+        AirflowFailException: From `execute`, if `python_packages` is empty or
+            has a requirement that is not an exact pin. No ECS task is started
+            and the Airflow task is not retried.
+    """
+
+    template_fields: Sequence[str] = (
+        *_CodeArtifactPipIndexUrlEcsOperator.template_fields,
+        "python_packages",
+    )
+
+    def __init__(
+        self,
+        *,
+        cli_entrypoint: str,
+        python_packages: str,
+        codeartifact_owner: str,
+        codeartifact_domain: str = "overture-pypi",
+        codeartifact_repo: str = "overture",
+        codeartifact_region: str = "us-west-2",
+        target_container_name: str = _CONTAINER_NAME,
+        **kwargs: Any,
+    ) -> None:
+        if not _CLI_ENTRYPOINT.fullmatch(cli_entrypoint):
+            raise ValueError(
+                f"cli_entrypoint={cli_entrypoint!r} must be one console script name "
+                "(no paths or arguments)"
+            )
+        super().__init__(
+            codeartifact_domain=codeartifact_domain,
+            codeartifact_owner=codeartifact_owner,
+            codeartifact_repo=codeartifact_repo,
+            codeartifact_region=codeartifact_region,
+            target_container_name=target_container_name,
+            **kwargs,
+        )
+        self.cli_entrypoint = cli_entrypoint
+        self.python_packages = python_packages
+
+    def _pinned_packages(self) -> str:
+        packages = str(self.python_packages or "").split()
+        if not packages or not all(_EXACT_PIN.fullmatch(p) for p in packages):
+            raise AirflowFailException(
+                "python_packages must be one or more exact pins of the form "
+                f"name==version; got {self.python_packages!r}"
+            )
+        return " ".join(packages)
+
+    @override
+    def execute(self, context: Context) -> Any:
+        """Check `python_packages`, then run the ECS task.
+
+        Args:
+            context: Airflow task context, passed through to the parent.
+
+        Returns:
+            Whatever ``EcsRunTaskOperator.execute`` returns.
+        """
+        self._pinned_packages()
+        return super().execute(context)
+
+    @override
+    def _start_task(self) -> Any:
+        container = self._target_container()
+        runner_env = {
+            "CLI_ENTRYPOINT": self.cli_entrypoint,
+            "PYTHON_PACKAGES": self._pinned_packages(),
+        }
+        container["environment"] = [
+            *(
+                env
+                for env in container.get("environment", [])
+                if env["name"] not in runner_env
+            ),
+            *({"name": name, "value": value} for name, value in runner_env.items()),
+        ]
+        if isinstance(container.get("command"), list):
+            container["command"] = [
+                json.dumps(arg) if isinstance(arg, (dict, list)) else str(arg)
+                for arg in container["command"]
+            ]
+        return super()._start_task()
+
+
 def serverless_python_task_group(
     group_id: str,
     *,
-    module_name: str,
-    class_name: str,
+    module_name: str | None = None,
+    class_name: str | None = None,
+    cli_entrypoint: str | None = None,
+    cli_args: "Sequence[str] | None" = None,
     python_packages: str,
     task_role_arn: str,
     network_config: dict[str, Any],
@@ -483,22 +629,32 @@ def serverless_python_task_group(
 ) -> TaskGroup:
     """Run a Python job on the AWS ECS Fargate serverless backend.
 
-    The pip-install/module-dispatch flavor of :func:`fargate_task_group`: it
-    layers the runner contract (``MODULE_NAME``, ``CLASS_NAME``,
-    ``PYTHON_PACKAGES``, ``PARAMS`` env vars plus a CodeArtifact-minted
-    ``PIP_INDEX_URL``) on top of the generic Fargate lifecycle.
+    The pip-install flavor of :func:`fargate_task_group`: it layers the runner
+    contract (``PYTHON_PACKAGES`` plus a CodeArtifact-minted
+    ``PIP_INDEX_URL``) on top of the generic Fargate lifecycle, in one of two
+    dispatch modes:
 
-    Callers implement a class exposing ``run(params: str) -> None`` --
-    typically a ``ServerlessPythonJob`` subclass, but any object with that
-    shape works. The class is cloud-agnostic; only this factory ties the
-    invocation to Fargate.
+    - **Job class:** set ``module_name`` and ``class_name``. Callers implement
+      a class exposing ``run(params: str) -> None`` -- typically a
+      ``ServerlessPythonJob`` subclass, but any object with that shape works.
+      The class is cloud-agnostic; only this factory ties the invocation to
+      Fargate.
+    - **Console script:** set ``cli_entrypoint`` to run a script the package
+      already installs, via :class:`PythonCliRunTaskOperator`.
 
     Args:
         group_id: Airflow task group ID shown in the UI.
         module_name: Dotted Python module containing the job class,
             e.g. ``"overture_addresses.collect"``.
         class_name: Name of the class to instantiate, e.g. ``"CollectionJob"``.
-        python_packages: Space-separated pip specs installed at run time.
+        cli_entrypoint: Console script name, e.g. ``"placeeval"``. Replaces
+            ``module_name``, ``class_name`` and ``parameters``. Needs
+            ``runner-python`` 1.2.0 or later.
+        cli_args: Arguments for ``cli_entrypoint``, without the script name.
+            Each item is templated.
+        python_packages: Space-separated pip specs installed at run time. With
+            ``cli_entrypoint``, each must be an exact ``name==version`` pin,
+            checked before the ECS task starts.
         task_role_arn: Full ARN of the IAM role used as both ``taskRoleArn``
             and ``executionRoleArn``. Required -- resolve it (e.g. from an
             IAM role name via STS) before calling in; this module has no
@@ -570,21 +726,60 @@ def serverless_python_task_group(
             ``startedBy``) and reattaches to it instead of launching a
             duplicate container. A fresh launch still mints a new
             CodeArtifact token; a reattach does not need one.
+
+    Raises:
+        ValueError: If neither or both dispatch modes are set, `cli_args` is
+            set without `cli_entrypoint`, or `cli_entrypoint` is not a bare
+            script name.
     """
+    codeartifact: dict[str, Any] = {
+        "codeartifact_domain": codeartifact_domain,
+        "codeartifact_owner": codeartifact_owner,
+        "codeartifact_repo": codeartifact_repo,
+        "codeartifact_region": region,
+        "target_container_name": _CONTAINER_NAME,
+    }
+    environment: dict[str, str] | None = None
+    build_run_operator: Callable[..., EcsRunTaskOperator]
+
+    if cli_entrypoint is None:
+        if module_name is None or class_name is None:
+            raise ValueError(
+                "Set `module_name` and `class_name`, or set `cli_entrypoint`."
+            )
+        if cli_args is not None:
+            raise ValueError("`cli_args` requires `cli_entrypoint`.")
+        dispatch_name = (module_name, class_name)
+        environment = {
+            "MODULE_NAME": module_name,
+            "CLASS_NAME": class_name,
+            "PYTHON_PACKAGES": python_packages,
+            "PARAMS": parameters,
+        }
+
+        def build_run_operator(**kwargs: Any) -> EcsRunTaskOperator:
+            return _CodeArtifactPipIndexUrlEcsOperator(**codeartifact, **kwargs)
+
+    else:
+        if module_name is not None or class_name is not None or parameters != "{}":
+            raise ValueError(
+                "`cli_entrypoint` replaces `module_name`, `class_name` and "
+                "`parameters`; pass arguments in `cli_args`."
+            )
+        dispatch_name = (cli_entrypoint,)
+
+        def build_run_operator(**kwargs: Any) -> EcsRunTaskOperator:
+            return PythonCliRunTaskOperator(
+                cli_entrypoint=cli_entrypoint,
+                python_packages=python_packages,
+                **codeartifact,
+                **kwargs,
+            )
+
     family_suffix = "-".join(
-        part.replace(".", "-") for part in (module_name, class_name, job_name) if part
+        part.replace(".", "-") for part in (*dispatch_name, job_name) if part
     )
     family = f"serverless-python-{family_suffix}"
-
-    def _build_run_operator(**run_operator_kwargs: Any) -> EcsRunTaskOperator:
-        return _CodeArtifactPipIndexUrlEcsOperator(
-            codeartifact_domain=codeartifact_domain,
-            codeartifact_owner=codeartifact_owner,
-            codeartifact_repo=codeartifact_repo,
-            codeartifact_region=region,
-            target_container_name=_CONTAINER_NAME,
-            **run_operator_kwargs,
-        )
 
     return fargate_task_group(
         group_id,
@@ -593,12 +788,8 @@ def serverless_python_task_group(
         task_role_arn=task_role_arn,
         network_config=network_config,
         ecs_task_builder_factory=ecs_task_builder_factory,
-        environment={
-            "MODULE_NAME": module_name,
-            "CLASS_NAME": class_name,
-            "PYTHON_PACKAGES": python_packages,
-            "PARAMS": parameters,
-        },
+        command=cli_args,
+        environment=environment,
         size=size,
         cpu=cpu,
         memory=memory,
@@ -611,9 +802,14 @@ def serverless_python_task_group(
         container_name=_CONTAINER_NAME,
         awslogs_stream_prefix=f"serverless-python/{group_id}",
         output_path=output_path,
-        run_operator_factory=_build_run_operator,
+        run_operator_factory=build_run_operator,
         reattach=reattach,
     )
 
 
-__all__ = ["fargate_task_group", "serverless_python_task_group", "EcsTaskBuilderLike"]
+__all__ = [
+    "fargate_task_group",
+    "serverless_python_task_group",
+    "PythonCliRunTaskOperator",
+    "EcsTaskBuilderLike",
+]
