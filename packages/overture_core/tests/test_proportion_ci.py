@@ -7,7 +7,7 @@ import pytest
 from overture_core.proportion_ci import wilson_interval
 
 
-def _direct(m: int, n: int, z: float = 1.96) -> tuple[float, float, float, float]:
+def _direct(m: float, n: float, z: float = 1.96) -> tuple[float, float, float, float]:
     """Textbook SE and Wilson score interval, written out independently."""
     p = m / n
     se = math.sqrt(p * (1 - p) / n)
@@ -16,8 +16,10 @@ def _direct(m: int, n: int, z: float = 1.96) -> tuple[float, float, float, float
     return p, se, center - half, center + half
 
 
-@pytest.mark.parametrize("m, n", [(80, 100), (1, 3), (50, 100), (999, 1000)])
-def test_wilson_matches_direct_formula(m: int, n: int) -> None:
+@pytest.mark.parametrize(
+    "m, n", [(80, 100), (1, 3), (50, 100), (999, 1000), (12.5, 37.25)]
+)
+def test_wilson_matches_direct_formula(m: float, n: float) -> None:
     assert tuple(wilson_interval(m, n)) == pytest.approx(_direct(m, n))
 
 
@@ -53,7 +55,19 @@ def test_negative_z_raises(z: float) -> None:
         wilson_interval(80, 100, z=z)
 
 
-@pytest.mark.parametrize("m, n", [(5, 3), (-1, 3), (1, 0), (-1, 0), (0, -1)])
-def test_successes_out_of_range_raises(m: int, n: int) -> None:
+@pytest.mark.parametrize(
+    "m, n",
+    [
+        (5, 3),
+        (-1, 3),
+        (1, 0),
+        (-1, 0),
+        (0, -1),
+        (math.nan, 3),
+        (1, math.nan),
+        (1, math.inf),
+    ],
+)
+def test_successes_out_of_range_raises(m: float, n: float) -> None:
     with pytest.raises(ValueError):
         wilson_interval(m, n)

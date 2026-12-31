@@ -19,7 +19,9 @@ def wilson_interval(
 
     Args:
         successes: Column or column name with the number of successful draws.
-        n: Column or column name with the total number of draws.
+            May be fractional.
+        n: Column or column name with the total number of draws, or an
+            effective sample size.
         z: Critical value used for the interval. Defaults to the 95% value.
 
     Returns:

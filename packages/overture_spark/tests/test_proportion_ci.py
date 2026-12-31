@@ -50,6 +50,15 @@ def test_matches_core_helper(spark, z):
             assert row.ci.ci_high == 1.0
 
 
+def test_fractional_counts_match_core_helper(spark):
+    df = spark.createDataFrame([(12.5, 37.25)], "m double, n double")
+
+    row = df.select(wilson_interval("m", "n").alias("ci")).collect()[0]
+
+    expected = core_wilson_interval(12.5, 37.25)
+    assert row.ci.asDict() == pytest.approx(expected._asdict())
+
+
 def test_negative_z_raises(spark):
     with pytest.raises(ValueError, match="need z >= 0"):
         wilson_interval("m", "n", z=-1.96)
