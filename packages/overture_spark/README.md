@@ -33,6 +33,16 @@ For example, `overture_spark.entity_violations` owns Violation Store MERGE SQL a
 
 `verify_namespace_exists(spark, table_name)`, `one_row_per_key_sql(view_name)`, and `violation_counts(violations)` are exported from `overture_spark` for generic Iceberg setup and Violation Store count/migration callers.
 
+## Confidence interval of a proportion
+
+`overture_spark.proportion_ci.wilson_interval` is the native Column form of `overture_core.proportion_ci.wilson_interval`. It returns a struct of `rate`, `se`, `ci_low` and `ci_high`:
+
+```python
+from overture_spark.proportion_ci import wilson_interval
+
+counts.withColumn("ci", wilson_interval("successes", "n")).select("*", "ci.*")
+```
+
 ## Reaching S3 from Python
 
 Spark's S3A can have per-bucket credentials (`fs.s3a.bucket.<bucket>.*`) that boto3 and PyArrow don't see. Resolve them on the driver, ship the picklable `S3Access` to Python workers, and build clients there:
