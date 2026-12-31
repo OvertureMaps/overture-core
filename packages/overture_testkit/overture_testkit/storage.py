@@ -117,6 +117,22 @@ class Storage(ABC):
         """Release the storage's resources."""
 
 
+def local_uri(path: Path) -> str:
+    """A ``file://`` URI that Spark and Hadoop read as written.
+
+    ``Path.as_uri()`` percent-encodes characters such as ``=``, and Hadoop
+    does not decode them, so a Hive-style directory such as ``theme=places``
+    would not be found.
+
+    Args:
+        path: A local path.
+
+    Returns:
+        ``file://`` followed by the absolute POSIX path.
+    """
+    return "file://" + path.absolute().as_posix()
+
+
 class LocalStorage(Storage):
     """Fixtures and outputs in the run directory, as ``file://`` URIs."""
 
@@ -124,11 +140,11 @@ class LocalStorage(Storage):
 
     def fixture_uri(self, relative: str) -> str:
         """``file://`` URI of a staged fixture path."""
-        return (self.staging / "fixtures" / relative).as_uri()
+        return local_uri(self.staging / "fixtures" / relative)
 
     def output_uri(self, name: str) -> str:
         """``file://`` URI under the run directory."""
-        return (self.staging / "outputs" / name).as_uri()
+        return local_uri(self.staging / "outputs" / name)
 
     def hadoop_settings(self) -> dict[str, str]:
         """S3A pointed at a closed loopback port, so S3 access fails fast."""

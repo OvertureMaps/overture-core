@@ -32,6 +32,8 @@ def test_local_storage(tmp_path):
         storage.output_uri("out")
         == (tmp_path / "run" / "data" / "outputs" / "out").as_uri()
     )
+    # Hive-style directories stay unescaped: Hadoop does not decode %3D.
+    assert storage.fixture_uri("fixtures/points/theme=a").endswith("/theme=a")
     assert storage.environment() == {}
     settings = storage.hadoop_settings()
     assert settings["fs.s3a.endpoint"].startswith("http://127.0.0.1:")
