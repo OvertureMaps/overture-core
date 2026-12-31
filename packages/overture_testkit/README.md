@@ -138,7 +138,17 @@ Sessions the testkit starts are offline by default. `litmus warm` (or any online
 
 ## Fixtures and licences
 
-A fixture is a directory inside the scenario directory with a `metadata.json`, data files and an optional `_SUCCESS` marker:
+A fixture is a directory inside the scenario directory with a `metadata.json`, data files and an optional completion marker: `success`, as in an Overture bundle, or Spark's `_SUCCESS`. A bundle-shaped fixture mirrors a pipeline bundle, with its data under `data/`:
+
+```text
+fixtures/matched/
+    metadata.json        # provenance, below
+    success              # completion marker
+    data/
+        part-00000.parquet
+```
+
+Bind it as `fixture:fixtures/matched/data`, which is what the job would read in a pipeline; Spark would read a `success` file sitting next to the data files as data. The provenance file looks like this:
 
 ```json
 {

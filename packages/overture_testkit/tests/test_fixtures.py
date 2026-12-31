@@ -143,6 +143,7 @@ def test_stage_fixture_skips_metadata_and_hidden_files(tmp_path):
         tmp_path,
         files={
             "_SUCCESS": "",
+            "success": "",
             "part-0.parquet": "p",
             ".part-0.parquet.crc": "c",
             "type=a/part-1.parquet": "q",
@@ -152,5 +153,5 @@ def test_stage_fixture_skips_metadata_and_hidden_files(tmp_path):
     target = tmp_path / "staged"
     copied = stage_fixture(root, target)
     names = sorted(p.relative_to(target).as_posix() for p in copied)
-    assert names == ["_SUCCESS", "part-0.parquet", "type=a/part-1.parquet"]
+    assert names == ["_SUCCESS", "part-0.parquet", "success", "type=a/part-1.parquet"]
     assert not (target / METADATA_FILE).exists()

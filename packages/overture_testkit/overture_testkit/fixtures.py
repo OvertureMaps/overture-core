@@ -1,7 +1,8 @@
 """Fixtures: provenance metadata, size limits and staging.
 
 A fixture is a directory inside the scenario directory that holds a
-``metadata.json`` file, plus data files and an optional ``_SUCCESS`` marker.
+``metadata.json`` file, plus data files and an optional completion marker:
+``success``, as in an Overture bundle, or Spark's ``_SUCCESS``.
 ``metadata.json`` records where the data came from and under what licence:
 
 - ``synthetic: true``, or ``synthetic: false`` with a ``source``;
@@ -9,9 +10,11 @@ A fixture is a directory inside the scenario directory that holds a
 - a ``creator`` or the ``tool`` that produced it.
 
 A ``fixture:`` binding may point at the fixture directory itself or at a file
-or directory inside it. The whole fixture, without ``metadata.json``, is
-staged for each run, so Spark never reads the metadata as data and jobs never
-modify the committed files.
+or directory inside it. A bundle-shaped fixture keeps its data under
+``data/`` beside ``success``, and scenarios bind ``fixture:<fixture>/data``,
+since Spark would read a ``success`` file next to the data files as data. The
+whole fixture, without ``metadata.json``, is staged for each run, so Spark
+never reads the metadata as data and jobs never modify the committed files.
 """
 
 from __future__ import annotations

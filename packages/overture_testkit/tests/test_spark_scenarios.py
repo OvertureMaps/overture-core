@@ -72,6 +72,12 @@ def template(spark, tmp_path_factory):
         "id", "name", "score", "tags", "ST_AsBinary(ST_Point(x, y)) AS geometry"
     ).coalesce(1).write.parquet(str(fixture))
     (fixture / "metadata.json").write_text(json.dumps(SYNTHETIC))
+    bundle = root / "fixtures" / "bundle"
+    shutil.copytree(fixture, bundle / "data")
+    for name in ("metadata.json", "_SUCCESS", "._SUCCESS.crc"):
+        (bundle / "data" / name).unlink(missing_ok=True)
+    (bundle / "metadata.json").write_text(json.dumps(SYNTHETIC))
+    (bundle / "success").write_text("")
     return root
 
 
@@ -181,6 +187,18 @@ def test_mismatch_shows_keyed_diff_then_update_fixes_it(scenario):
     assert updated.status == "updated"
     assert [o.status for o in updated.outputs] == ["updated", "updated"]
     assert LitmusRunner().run(path).status == "passed"
+
+
+@pytest.mark.parametrize("storage", ["local", "s3"])
+def test_bundle_shaped_fixture_with_success_marker(scenario, storage):
+    text = POINTS.format(scale=1).replace(
+        "fixture:fixtures/points", "fixture:fixtures/bundle/data"
+    )
+    path = scenario(text)
+    result = LitmusRunner(RunnerConfig(update=True, storage=storage)).run(path)
+    assert result.ok, result.summary()
+    assert str(result.stages[0].params["input_uri"]).endswith("/fixtures/bundle/data")
+    assert [o.rows for o in result.outputs] == [4, 1]
 
 
 def test_failed_job_keeps_its_exception(scenario):
