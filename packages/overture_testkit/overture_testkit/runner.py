@@ -2,7 +2,7 @@
 
 ``LitmusRunner.run`` takes one scenario through these steps:
 
-1. check the scenario directory's size and every fixture's metadata;
+1. check the scenario directory's size and every fixture's provenance;
 2. inside a hermetic environment and the socket guard, get the shared
    Spark session and start the run's storage;
 3. stage fixtures, then for each stage import the job class, inject the

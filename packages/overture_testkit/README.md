@@ -138,17 +138,18 @@ Sessions the testkit starts are offline by default. `litmus warm` (or any online
 
 ## Fixtures and licences
 
-A fixture is a directory inside the scenario directory with a `metadata.json`, data files and an optional completion marker: `success`, as in an Overture bundle, or Spark's `_SUCCESS`. A bundle-shaped fixture mirrors a pipeline bundle, with its data under `data/`:
+A fixture is a directory inside the scenario directory with a `litmus.json` provenance file, plus whatever the job reads: data files, a completion marker (`success`, as in an Overture bundle, or Spark's `_SUCCESS`), and for a copy of a real bundle its own `metadata.json` and `data/`:
 
 ```text
 fixtures/matched/
-    metadata.json        # provenance, below
+    litmus.json          # provenance, below; never staged
+    metadata.json        # the bundle's own metadata, staged as data
     success              # completion marker
     data/
         part-00000.parquet
 ```
 
-Bind it as `fixture:fixtures/matched/data`, which is what the job would read in a pipeline; Spark would read a `success` file sitting next to the data files as data. The provenance file looks like this:
+`litmus.json` records where the data came from and under what licence:
 
 ```json
 {
@@ -159,7 +160,11 @@ Bind it as `fixture:fixtures/matched/data`, which is what the job would read in 
 }
 ```
 
-`synthetic` is required; extracted data (`"synthetic": false`) also needs a `source`. `license` and a `creator` or `tool` are required. A `fixture:` binding may point at the fixture directory or at a file or directory inside it. Each run stages a copy without `metadata.json`, so Spark never reads it as data and jobs cannot modify the committed files.
+`synthetic` is required; extracted data (`"synthetic": false`) also needs a `source`. `license` and a `creator` or `tool` are required.
+
+A `fixture:` binding may point at the fixture directory or at a file or directory inside it, and resolves to the fixture whose `litmus.json` is nearest above it. Each run stages a copy of the whole fixture without `litmus.json`; every other file, `metadata.json` included, is staged as data, and jobs cannot modify the committed files. Bind a bundle-shaped fixture as `fixture:fixtures/matched` for a job that takes a bundle, or `fixture:fixtures/matched/data` for a job that reads its data, since Spark would read `success` or `metadata.json` next to the data files as data.
+
+Litmus prototypes kept provenance in `metadata.json`. A fixture whose `metadata.json` holds provenance fields but has no `litmus.json` fails with a message to rename it to `litmus.json`.
 
 Public repositories get only synthetic or openly licensed data. Keep fixtures tiny: a scenario directory, fixtures and goldens included, may hold at most 5 MB by default (`--max-bytes`, `litmus_max_bytes`), and the run fails with the largest files listed when it is bigger.
 

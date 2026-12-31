@@ -268,16 +268,16 @@ def test_invalid_inputs_become_error_results(tmp_path, fake_spark):
     assert result.status == "error" and result.error_kind == "scenario"
     assert result.name == bad.name
 
-    write_fixture(tmp_path / "nometa", metadata=False)
-    no_metadata = write_scenario(
-        tmp_path / "nometa",
+    write_fixture(tmp_path / "noprovenance", provenance=False)
+    no_provenance = write_scenario(
+        tmp_path / "noprovenance",
         """
         version: 1
         name: x
         stages: [{id: a, job: m:C, params: {p: "fixture:fixtures/points"}}]
         """,
     )
-    result = LitmusRunner().run(no_metadata)
+    result = LitmusRunner().run(no_provenance)
     assert result.status == "error" and result.error_kind == "fixture"
 
     big = scenario_dir(tmp_path / "big")

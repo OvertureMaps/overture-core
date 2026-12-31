@@ -4,19 +4,20 @@ import pytest
 
 from overture_testkit.errors import FixtureError
 from overture_testkit.fixtures import (
-    METADATA_FILE,
+    LEGACY_PROVENANCE_FILE,
+    PROVENANCE_FILE,
     check_size,
     directory_size,
     find_fixture_root,
-    load_metadata,
+    load_provenance,
     resolve_fixtures,
     stage_fixture,
 )
 
-from .helpers import write_fixture
+from .helpers import SYNTHETIC, write_fixture
 
 
-def test_find_fixture_root_walks_up_to_metadata(tmp_path):
+def test_find_fixture_root_walks_up_to_litmus_json(tmp_path):
     root = write_fixture(
         tmp_path, "fixtures/points", files={"type=a/part-0.parquet": "x"}
     )
@@ -29,8 +30,8 @@ def test_find_fixture_root_walks_up_to_metadata(tmp_path):
 
 
 def test_find_fixture_root_errors(tmp_path):
-    write_fixture(tmp_path, "fixtures/bare", metadata=False)
-    with pytest.raises(FixtureError, match="has no metadata.json"):
+    write_fixture(tmp_path, "fixtures/bare", provenance=False)
+    with pytest.raises(FixtureError, match="has no litmus.json"):
         find_fixture_root(tmp_path, "fixtures/bare")
     with pytest.raises(FixtureError, match="does not exist"):
         find_fixture_root(tmp_path, "fixtures/missing")
@@ -40,8 +41,29 @@ def test_find_fixture_root_errors(tmp_path):
         find_fixture_root(tmp_path, f"../{outside.name}")
 
 
-def test_metadata_scenario_directory_itself_can_be_the_fixture(tmp_path):
-    (tmp_path / METADATA_FILE).write_text(
+def test_legacy_metadata_json_gets_a_migration_error(tmp_path):
+    root = write_fixture(tmp_path, "fixtures/old", provenance=False)
+    (root / LEGACY_PROVENANCE_FILE).write_text(json.dumps(SYNTHETIC))
+    with pytest.raises(FixtureError, match="rename it to litmus.json") as info:
+        find_fixture_root(tmp_path, "fixtures/old/part-0.json")
+    assert str(root / LEGACY_PROVENANCE_FILE) in str(info.value)
+
+
+def test_bundle_metadata_json_is_not_provenance(tmp_path):
+    root = write_fixture(tmp_path, "fixtures/bundle", provenance=False)
+    (root / LEGACY_PROVENANCE_FILE).write_text('{"status": "success"}')
+    with pytest.raises(FixtureError, match="has no litmus.json") as info:
+        find_fixture_root(tmp_path, "fixtures/bundle")
+    assert "staged as data" in str(info.value)
+    (root / LEGACY_PROVENANCE_FILE).write_text("not json")
+    with pytest.raises(FixtureError, match="has no litmus.json"):
+        find_fixture_root(tmp_path, "fixtures/bundle")
+    (root / PROVENANCE_FILE).write_text(json.dumps(SYNTHETIC))
+    assert find_fixture_root(tmp_path, "fixtures/bundle") == root.resolve()
+
+
+def test_scenario_directory_itself_can_be_the_fixture(tmp_path):
+    (tmp_path / PROVENANCE_FILE).write_text(
         json.dumps(
             {
                 "synthetic": False,
@@ -55,10 +77,10 @@ def test_metadata_scenario_directory_itself_can_be_the_fixture(tmp_path):
     assert find_fixture_root(tmp_path, "data.csv") == tmp_path.resolve()
 
 
-def test_load_metadata_valid(tmp_path):
+def test_load_provenance_valid(tmp_path):
     root = write_fixture(
         tmp_path,
-        metadata={
+        provenance={
             "synthetic": False,
             "source": "Overture 2026-12-17 places",
             "license": "CDLA-Permissive-2.0",
@@ -67,12 +89,12 @@ def test_load_metadata_valid(tmp_path):
             "notes": "tiny",
         },
     )
-    metadata = load_metadata(root)
-    assert metadata.synthetic is False
-    assert metadata.source == "Overture 2026-12-17 places"
-    assert metadata.license == "CDLA-Permissive-2.0"
-    assert metadata.creator == "Overture" and metadata.tool == "extract.py"
-    assert metadata.extra == {"notes": "tiny"}
+    provenance = load_provenance(root)
+    assert provenance.synthetic is False
+    assert provenance.source == "Overture 2026-12-17 places"
+    assert provenance.license == "CDLA-Permissive-2.0"
+    assert provenance.creator == "Overture" and provenance.tool == "extract.py"
+    assert provenance.extra == {"notes": "tiny"}
 
 
 @pytest.mark.parametrize(
@@ -96,22 +118,22 @@ def test_load_metadata_valid(tmp_path):
         ({"synthetic": True, "license": "CC0-1.0", "tool": 3}, "tool: must be"),
     ],
 )
-def test_load_metadata_errors(tmp_path, document, message):
-    root = write_fixture(tmp_path, metadata=document)
+def test_load_provenance_errors(tmp_path, document, message):
+    root = write_fixture(tmp_path, provenance=document)
     with pytest.raises(FixtureError, match=message) as info:
-        load_metadata(root)
-    assert str(root / METADATA_FILE) in str(info.value)
+        load_provenance(root)
+    assert str(root / PROVENANCE_FILE) in str(info.value)
 
 
-def test_load_metadata_unreadable(tmp_path):
+def test_load_provenance_unreadable(tmp_path):
     root = tmp_path / "f"
     root.mkdir()
-    (root / METADATA_FILE).write_text("{not json")
+    (root / PROVENANCE_FILE).write_text("{not json")
     with pytest.raises(FixtureError, match="cannot read JSON"):
-        load_metadata(root)
-    (root / METADATA_FILE).write_text("[1]")
+        load_provenance(root)
+    (root / PROVENANCE_FILE).write_text("[1]")
     with pytest.raises(FixtureError, match="must be a JSON object"):
-        load_metadata(root)
+        load_provenance(root)
 
 
 def test_resolve_fixtures_shares_one_fixture_per_root(tmp_path):
@@ -138,12 +160,13 @@ def test_size_limit(tmp_path):
     assert "--max-bytes" in str(info.value)
 
 
-def test_stage_fixture_skips_metadata_and_hidden_files(tmp_path):
+def test_stage_fixture_keeps_metadata_json_and_skips_provenance(tmp_path):
     root = write_fixture(
         tmp_path,
         files={
             "_SUCCESS": "",
             "success": "",
+            "metadata.json": "{}",
             "part-0.parquet": "p",
             ".part-0.parquet.crc": "c",
             "type=a/part-1.parquet": "q",
@@ -153,5 +176,11 @@ def test_stage_fixture_skips_metadata_and_hidden_files(tmp_path):
     target = tmp_path / "staged"
     copied = stage_fixture(root, target)
     names = sorted(p.relative_to(target).as_posix() for p in copied)
-    assert names == ["_SUCCESS", "part-0.parquet", "success", "type=a/part-1.parquet"]
-    assert not (target / METADATA_FILE).exists()
+    assert names == [
+        "_SUCCESS",
+        "metadata.json",
+        "part-0.parquet",
+        "success",
+        "type=a/part-1.parquet",
+    ]
+    assert not (target / PROVENANCE_FILE).exists()

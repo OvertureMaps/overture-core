@@ -1,20 +1,23 @@
-"""Fixtures: provenance metadata, size limits and staging.
+"""Fixtures: provenance, size limits and staging.
 
 A fixture is a directory inside the scenario directory that holds a
-``metadata.json`` file, plus data files and an optional completion marker:
-``success``, as in an Overture bundle, or Spark's ``_SUCCESS``.
-``metadata.json`` records where the data came from and under what licence:
+``litmus.json`` provenance file plus whatever the job reads: data files, a
+completion marker (``success``, as in an Overture bundle, or Spark's
+``_SUCCESS``), and for a copy of a real bundle its own ``metadata.json`` and
+``data/``. ``litmus.json`` records where the data came from and under what
+licence:
 
 - ``synthetic: true``, or ``synthetic: false`` with a ``source``;
 - a ``license`` (an SPDX identifier such as ``CDLA-Permissive-2.0``);
 - a ``creator`` or the ``tool`` that produced it.
 
 A ``fixture:`` binding may point at the fixture directory itself or at a file
-or directory inside it. A bundle-shaped fixture keeps its data under
-``data/`` beside ``success``, and scenarios bind ``fixture:<fixture>/data``,
-since Spark would read a ``success`` file next to the data files as data. The
-whole fixture, without ``metadata.json``, is staged for each run, so Spark
-never reads the metadata as data and jobs never modify the committed files.
+or directory inside it. Each run stages a copy of the whole fixture without
+``litmus.json``; every other file, ``metadata.json`` included, is staged as
+data, and jobs never modify the committed files. A bundle-shaped fixture is
+bound as ``fixture:<fixture>`` for jobs that take a bundle, or
+``fixture:<fixture>/data`` for jobs that read its data, since Spark would read
+``success`` or ``metadata.json`` next to the data files as data.
 """
 
 from __future__ import annotations
@@ -27,21 +30,26 @@ from pathlib import Path
 
 from overture_testkit.errors import FixtureError
 
-METADATA_FILE = "metadata.json"
-"""Name of a fixture's provenance file."""
+PROVENANCE_FILE = "litmus.json"
+"""Name of a fixture's provenance file; it is never staged."""
+
+LEGACY_PROVENANCE_FILE = "metadata.json"
+"""Where provenance used to live; now ordinary fixture data, such as a bundle's
+own metadata."""
 
 DEFAULT_MAX_SCENARIO_BYTES = 5 * 1024 * 1024
 """Default limit on the total size of a scenario directory."""
 
 _SKIPPED_DIRS = {"__pycache__"}
+_PROVENANCE_FIELDS = {"synthetic", "source", "license", "creator", "tool"}
 
 
 @dataclass(frozen=True)
-class FixtureMetadata:
+class FixtureProvenance:
     """A fixture's validated provenance.
 
     Attributes:
-        path: The ``metadata.json`` file.
+        path: The ``litmus.json`` file.
         synthetic: Whether the data was generated rather than extracted.
         license: Licence of the data.
         source: Where extracted data came from.
@@ -61,17 +69,25 @@ class FixtureMetadata:
 
 @dataclass(frozen=True)
 class Fixture:
-    """A fixture directory and its metadata.
+    """A fixture directory and its provenance.
 
     Attributes:
-        root: The fixture directory, holding ``metadata.json``.
+        root: The fixture directory, holding ``litmus.json``.
         relative_root: ``root`` relative to the scenario directory, POSIX style.
-        metadata: The validated metadata.
+        provenance: The validated provenance.
     """
 
     root: Path
     relative_root: str
-    metadata: FixtureMetadata
+    provenance: FixtureProvenance
+
+
+def _looks_like_provenance(path: Path) -> bool:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(document, dict) and bool(_PROVENANCE_FIELDS & set(document))
 
 
 def find_fixture_root(scenario_dir: Path, relative: str) -> Path:
@@ -83,10 +99,12 @@ def find_fixture_root(scenario_dir: Path, relative: str) -> Path:
 
     Returns:
         The nearest directory, from the bound path up to ``scenario_dir``, that
-        has a ``metadata.json``.
+        has a ``litmus.json``.
 
     Raises:
-        FixtureError: If the path is missing or no such directory exists.
+        FixtureError: If the path is missing or no such directory exists. When
+            there is a ``metadata.json`` on the way, the message explains how
+            to migrate it to ``litmus.json``.
     """
     scenario_dir = scenario_dir.resolve()
     target = (scenario_dir / relative).resolve()
@@ -95,33 +113,50 @@ def find_fixture_root(scenario_dir: Path, relative: str) -> Path:
     if target != scenario_dir and scenario_dir not in target.parents:
         raise FixtureError(f"fixture {relative!r} is outside {scenario_dir}")
     candidate = target if target.is_dir() else target.parent
+    legacy: Path | None = None
     while True:
-        if (candidate / METADATA_FILE).is_file():
+        if (candidate / PROVENANCE_FILE).is_file():
             return candidate
+        if legacy is None and (candidate / LEGACY_PROVENANCE_FILE).is_file():
+            legacy = candidate / LEGACY_PROVENANCE_FILE
         if candidate == scenario_dir:
             break
         candidate = candidate.parent
+    if legacy is not None and _looks_like_provenance(legacy):
+        raise FixtureError(
+            f"fixture {relative!r} has no {PROVENANCE_FILE}, but {legacy} holds "
+            f"provenance: rename it to {PROVENANCE_FILE}. Fixture provenance now "
+            f"lives in {PROVENANCE_FILE}, and {LEGACY_PROVENANCE_FILE} is staged as "
+            "data, like a bundle's own metadata."
+        )
+    hint = (
+        f". If {legacy} holds this fixture's provenance, rename it to "
+        f"{PROVENANCE_FILE}; otherwise, like a bundle's own metadata, it stays "
+        "and is staged as data"
+        if legacy
+        else ""
+    )
     raise FixtureError(
-        f"fixture {relative!r} has no {METADATA_FILE}: put one in the fixture "
+        f"fixture {relative!r} has no {PROVENANCE_FILE}: put one in the fixture "
         "directory recording its source or synthetic status, license, and "
-        "creator or tool"
+        f"creator or tool{hint}"
     )
 
 
-def load_metadata(root: Path) -> FixtureMetadata:
-    """Read and validate a fixture's ``metadata.json``.
+def load_provenance(root: Path) -> FixtureProvenance:
+    """Read and validate a fixture's ``litmus.json``.
 
     Args:
         root: The fixture directory.
 
     Returns:
-        The validated metadata.
+        The validated provenance.
 
     Raises:
         FixtureError: If the file is unreadable or a required field is
             missing or invalid. The message names the file and field.
     """
-    path = root / METADATA_FILE
+    path = root / PROVENANCE_FILE
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -153,15 +188,14 @@ def load_metadata(root: Path) -> FixtureMetadata:
     tool = text("tool")
     if creator is None and tool is None:
         raise FixtureError(f"{path}: creator or tool: one of them is required")
-    known = {"synthetic", "source", "license", "creator", "tool"}
-    return FixtureMetadata(
+    return FixtureProvenance(
         path=path,
         synthetic=synthetic,
         license=license_name,
         source=source,
         creator=creator,
         tool=tool,
-        extra={k: v for k, v in document.items() if k not in known},
+        extra={k: v for k, v in document.items() if k not in _PROVENANCE_FIELDS},
     )
 
 
@@ -176,7 +210,7 @@ def resolve_fixtures(scenario_dir: Path, bound_paths: list[str]) -> dict[str, Fi
         The fixture holding each bound path, keyed by bound path.
 
     Raises:
-        FixtureError: If a fixture is missing or its metadata is invalid.
+        FixtureError: If a fixture is missing or its provenance is invalid.
     """
     scenario_dir = scenario_dir.resolve()
     by_root: dict[Path, Fixture] = {}
@@ -185,7 +219,7 @@ def resolve_fixtures(scenario_dir: Path, bound_paths: list[str]) -> dict[str, Fi
         root = find_fixture_root(scenario_dir, relative)
         if root not in by_root:
             relative_root = root.relative_to(scenario_dir).as_posix()
-            by_root[root] = Fixture(root, relative_root, load_metadata(root))
+            by_root[root] = Fixture(root, relative_root, load_provenance(root))
         resolved[relative] = by_root[root]
     return resolved
 
@@ -248,7 +282,7 @@ def _megabytes(size: int) -> str:
 
 
 def stage_fixture(root: Path, destination: Path) -> list[Path]:
-    """Copy a fixture's data files, without ``metadata.json``.
+    """Copy a fixture's files, without ``litmus.json``.
 
     Args:
         root: The fixture directory.
@@ -263,7 +297,7 @@ def stage_fixture(root: Path, destination: Path) -> list[Path]:
         dirs[:] = sorted(d for d in dirs if d not in _SKIPPED_DIRS)
         relative_dir = Path(current).relative_to(root)
         for name in sorted(names):
-            if relative_dir == Path(".") and name == METADATA_FILE:
+            if relative_dir == Path(".") and name == PROVENANCE_FILE:
                 continue
             if name.startswith("."):
                 continue

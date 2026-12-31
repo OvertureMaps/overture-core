@@ -31,7 +31,7 @@ def litmus_spark():
     return FakeSpark()
 """
 
-METADATA = json.dumps({"synthetic": True, "license": "CC0-1.0", "tool": "tests"})
+PROVENANCE = json.dumps({"synthetic": True, "license": "CC0-1.0", "tool": "tests"})
 
 
 @pytest.fixture
@@ -41,7 +41,7 @@ def project(pytester):
     (scenario_dir / "merge.litmus.yaml").write_text(SCENARIO)
     fixture = scenario_dir / "fixtures" / "points"
     fixture.mkdir(parents=True)
-    (fixture / "metadata.json").write_text(METADATA)
+    (fixture / "litmus.json").write_text(PROVENANCE)
     (fixture / "part-0.json").write_text("{}")
     return pytester
 

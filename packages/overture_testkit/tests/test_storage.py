@@ -50,7 +50,12 @@ def test_s3a_settings():
 
 def test_s3_storage_round_trip(tmp_path):
     write_fixture(
-        tmp_path / "scenario", files={"data/part-0.json": "{}", "success": ""}
+        tmp_path / "scenario",
+        files={
+            "data/part-0.json": "{}",
+            "success": "",
+            "metadata.json": '{"status": "success"}',
+        },
     )
     fixtures = list(
         resolve_fixtures(tmp_path / "scenario", ["fixtures/points"]).values()
@@ -79,7 +84,8 @@ def test_s3_storage_round_trip(tmp_path):
             assert f"runs/{attempt}/fixtures/fixtures/points/success" in keys
             # close() deleted the previous run's objects
             assert all(key.startswith(f"runs/{attempt}/") for key in keys)
-            assert not any(key.endswith("metadata.json") for key in keys)
+            assert f"runs/{attempt}/fixtures/fixtures/points/metadata.json" in keys
+            assert not any(key.endswith("litmus.json") for key in keys)
             storage.keep()
             kept = (
                 tmp_path / attempt / "s3" / FAKE_BUCKET / "runs" / attempt / "fixtures"

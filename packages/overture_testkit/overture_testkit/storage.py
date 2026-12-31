@@ -104,7 +104,7 @@ class Storage(ABC):
         return {}
 
     def stage(self, fixtures: list[Fixture]) -> None:
-        """Copy fixtures, without their metadata, into the run's staging area."""
+        """Copy fixtures, without ``litmus.json``, into the run's staging area."""
         for fixture in fixtures:
             stage_fixture(
                 fixture.root, self.staging / "fixtures" / fixture.relative_root

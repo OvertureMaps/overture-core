@@ -56,6 +56,29 @@ class Boto3ListingJob(SparkSedonaJob):
         ).write.mode("overwrite").parquet(self.get_param("output_uri"))
 
 
+class BundleStatusJob(SparkSedonaJob):
+    """Reads a bundle's own metadata.json, success marker and data/."""
+
+    def execute_job(self) -> None:
+        from overture_spark.hadoop_fs import list_files
+
+        bundle = self.get_param("bundle_uri").rstrip("/")
+        metadata = self.spark.read.option("multiLine", "true").json(
+            f"{bundle}/metadata.json"
+        )
+        rows = self.spark.read.parquet(f"{bundle}/data").count()
+        complete = any(
+            path.rstrip("/").endswith("/success")
+            for path in list_files(self.spark, bundle)
+        )
+        metadata.selectExpr(
+            "bundle_type",
+            "status",
+            f"{rows} AS rows",
+            f"{str(complete).lower()} AS complete",
+        ).write.mode("overwrite").parquet(self.get_param("output_uri"))
+
+
 class FailingJob(SparkSedonaJob):
     def execute_job(self) -> None:
         self.log("checking input")

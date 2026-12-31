@@ -71,12 +71,22 @@ def template(spark, tmp_path_factory):
     ).selectExpr(
         "id", "name", "score", "tags", "ST_AsBinary(ST_Point(x, y)) AS geometry"
     ).coalesce(1).write.parquet(str(fixture))
-    (fixture / "metadata.json").write_text(json.dumps(SYNTHETIC))
+    (fixture / "litmus.json").write_text(json.dumps(SYNTHETIC))
+    # A copy of a real bundle: its own metadata.json, success and data/.
     bundle = root / "fixtures" / "bundle"
     shutil.copytree(fixture, bundle / "data")
-    for name in ("metadata.json", "_SUCCESS", "._SUCCESS.crc"):
+    for name in ("litmus.json", "_SUCCESS", "._SUCCESS.crc"):
         (bundle / "data" / name).unlink(missing_ok=True)
-    (bundle / "metadata.json").write_text(json.dumps(SYNTHETIC))
+    (bundle / "litmus.json").write_text(json.dumps(SYNTHETIC))
+    (bundle / "metadata.json").write_text(
+        json.dumps(
+            {
+                "bundle_type": "theme_stage",
+                "status": "success",
+                "run_id": "20261231T000000",
+            }
+        )
+    )
     (bundle / "success").write_text("")
     return root
 
@@ -199,6 +209,31 @@ def test_bundle_shaped_fixture_with_success_marker(scenario, storage):
     assert result.ok, result.summary()
     assert str(result.stages[0].params["input_uri"]).endswith("/fixtures/bundle/data")
     assert [o.rows for o in result.outputs] == [4, 1]
+
+
+@pytest.mark.parametrize("storage", ["local", "s3"])
+def test_jobs_can_read_a_bundle_fixtures_own_metadata(scenario, storage):
+    path = scenario(
+        """
+version: 1
+name: bundle-status
+stages:
+  - id: status
+    job: tests.spark_jobs:BundleStatusJob
+    params:
+      bundle_uri: fixture:fixtures/bundle
+      output_uri: output:status
+expect:
+  status: {}
+"""
+    )
+    result = LitmusRunner(RunnerConfig(update=True, storage=storage)).run(path)
+    assert result.ok, result.summary()
+    golden = (path.parent / "goldens" / "status.jsonl").read_text()
+    assert (
+        golden
+        == '{"bundle_type":"theme_stage","complete":true,"rows":5,"status":"success"}\n'
+    )
 
 
 def test_failed_job_keeps_its_exception(scenario):
