@@ -1,8 +1,7 @@
 """Unit tests for the Iceberg table registry and resolver.
 
-``_EXPECTED`` holds the identifiers tf-data-platform's ``airflow/dags/src/iceberg.py``
-getters returned before they moved here, one row per getter, for the production
-namespace and a developer namespace.
+``_EXPECTED`` holds the identifiers callers built before each table was registered,
+one row per table, for the production namespace and a developer namespace.
 """
 
 import pytest
@@ -89,6 +88,12 @@ _EXPECTED = [
         {},
         "s3tables_catalog.geocoder.requests",
         "s3tables_catalog.geocoder.requests",
+    ),
+    (
+        "pipeline_metrics",
+        {"environment": "prod"},
+        "s3tables_catalog.pipeline_metrics.prod_pipeline_metrics",
+        "s3tables_catalog.pipeline_metrics.prod_pipeline_metrics",
     ),
     (
         "corpus",
@@ -193,6 +198,26 @@ class TestTableSpec:
             "ref",
             "role",
         )
+
+    def test_pipeline_metrics_spec_matches_the_live_table(self):
+        from overture_core.iceberg.tables import table_spec
+
+        spec = table_spec("pipeline_metrics")
+        assert [(f["name"], f["type"], f["nullable"]) for f in spec.fields] == [
+            ("metric_id", "string", True),
+            ("stage", "string", True),
+            ("value", "double", True),
+            ("timestamp", "timestamp", True),
+            ("snapshot", "string", True),
+            ("theme", "string", True),
+            ("type", "string", True),
+            ("location_id", "string", True),
+            ("primary_partition", "string", True),
+            ("sub_partition", "string", True),
+            ("metadata", "string", True),
+            ("baseline_snapshot", "string", True),
+        ]
+        assert spec.partition_by == ("stage", "metric_id", "snapshot")
 
     def test_table_spec_returns_mutable_field_copy(self):
         from overture_core.iceberg.tables import table_spec
