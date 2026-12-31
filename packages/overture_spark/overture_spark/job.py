@@ -7,9 +7,10 @@ import time
 import traceback
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Self, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
 
 from overture_spark import SparkPlatform, getSparkSedonaSession
+from overture_spark.contract.model import JobContract, is_unset
 from overture_spark.hadoop_fs import to_s3a
 from overture_spark.plan import DEFAULT_MAX_PLAN_CHARS, PlanTooLargeError, plan_size
 from overture_spark.test_area import filter_df_to_area, validate_area
@@ -29,18 +30,6 @@ def pretty_print_elapsed_time(elapsed_ms: float) -> str:
     return f"{int(hours):02}:{int(minutes):02}:{int(seconds):02}.{int(milliseconds):03}"
 
 
-_UNSET_TEXT = {"", "none", "null"}
-
-
-def is_unset(value: object) -> bool:
-    """True for None and for text that is empty, "none" or "null" after
-    stripping, in any case. DAGs send "none" to mean "use the default", and
-    Airflow renders a null param as the text "None"."""
-    return value is None or (
-        isinstance(value, str) and value.strip().lower() in _UNSET_TEXT
-    )
-
-
 class MissingParameterError(Exception):
     """A required job parameter is unset.
 
@@ -50,6 +39,21 @@ class MissingParameterError(Exception):
 
     def __init__(self, param_name: str) -> None:
         super().__init__(f"Missing required parameter: '{param_name}'")
+        self.param_name = param_name
+
+
+class UndeclaredParameterError(LookupError):
+    """A job read a parameter that its strict ``CONTRACT`` does not declare.
+
+    Attributes:
+        param_name: Name of the undeclared parameter.
+    """
+
+    def __init__(self, param_name: str, job_name: str) -> None:
+        super().__init__(
+            f"Parameter '{param_name}' is not declared in {job_name}.CONTRACT; "
+            "declare it, or set allow_unknown=True while migrating"
+        )
         self.param_name = param_name
 
 
@@ -110,7 +114,15 @@ class SparkSedonaJob(ABC):
     This class knows nothing about Airflow or job submission — that is the
     provider/factory's responsibility. It only defines how a job executes once it is
     already running on a cluster.
+
+    Attributes:
+        CONTRACT: Optional declaration of the parameters the job accepts. When
+            set, ``run()`` validates parameters against it before building a
+            Spark session, and ``get_param`` rejects undeclared names. See
+            ``overture_spark.contract``.
     """
+
+    CONTRACT: ClassVar[JobContract | None] = None
 
     def __init__(self) -> None:
         self.spark_platform: SparkPlatform | None = None
@@ -286,8 +298,11 @@ class SparkSedonaJob(ABC):
     def run(self, params: dict[str, Any] | str = "{}") -> JobResult:
         """Run `execute_job` and capture the outcome.
 
-        A session is built first if none exists. Exceptions are not raised;
-        they are recorded on the returned result.
+        A session is built first if none exists. When the class sets
+        ``CONTRACT``, parameters are validated before the session is built
+        and replaced by the validated values, with defaults applied; invalid
+        parameters fail the run with a ``ContractValidationError``. Exceptions
+        are not raised; they are recorded on the returned result.
 
         Args:
             params: Job parameters as a dict or JSON object string.
@@ -297,22 +312,24 @@ class SparkSedonaJob(ABC):
         """
         try:
             self.start = time.time()
-            if self._spark is None:
-                self.init_spark_for_platform()
-
-            self.log(f"Starting job {self.__class__.__name__}")
-
-            if isinstance(params, str):
-                try:
-                    self.log("Parsing params json")
-                    self.result.params = json.loads(params)
-                except Exception as parse_exc:
-                    raise Exception(
-                        f"Cannot parse params, invalid json: [{params}]"
-                    ) from parse_exc
+            contract = self.CONTRACT
+            if contract is None:
+                if self._spark is None:
+                    self.init_spark_for_platform()
+                self.log(f"Starting job {self.__class__.__name__}")
+                self.result.params = self._parse_params(params)
+                print(json.dumps(self.result.params, indent=4))
             else:
-                self.result.params = params
-            print(json.dumps(self.result.params, indent=4))
+                # Check parameters before paying for a Spark session.
+                self.log(f"Starting job {self.__class__.__name__}")
+                self.result.params = self._parse_params(
+                    params, hide_text=any(spec.secret for spec in contract)
+                )
+                self.log("Validating params against the job contract")
+                self.result.params = contract.validate(self.result.params)
+                print(json.dumps(contract.redact(self.result.params), indent=4))
+                if self._spark is None:
+                    self.init_spark_for_platform()
             self.log("Executing job...")
             self.execute_job()
             self.result.isSuccess = True
@@ -327,6 +344,26 @@ class SparkSedonaJob(ABC):
 
         return self.result
 
+    def _parse_params(
+        self, params: dict[str, Any] | str, hide_text: bool = False
+    ) -> dict[str, Any]:
+        if not isinstance(params, str):
+            return params
+        try:
+            self.log("Parsing params json")
+            return json.loads(params)
+        except Exception as parse_exc:
+            if hide_text:
+                # The text may hold secret values; json's message has only the position.
+                raise Exception(
+                    f"Cannot parse params, invalid json ({parse_exc}); text of "
+                    f"{len(params)} chars not shown because the job declares "
+                    "secret parameters"
+                ) from None
+            raise Exception(
+                f"Cannot parse params, invalid json: [{params}]"
+            ) from parse_exc
+
     def get_param(
         self,
         param_name: str,
@@ -334,6 +371,11 @@ class SparkSedonaJob(ABC):
         is_required: bool = True,
     ) -> Any:
         """Return a job parameter.
+
+        On a job with a ``CONTRACT``, the contract's default has already been
+        applied, so it wins over ``default_value``. Reading a name the
+        contract does not declare raises, or with ``allow_unknown`` logs a
+        warning.
 
         Args:
             param_name: The parameter name to read.
@@ -345,7 +387,17 @@ class SparkSedonaJob(ABC):
 
         Raises:
             MissingParameterError: If the parameter is required and remains unset.
+            UndeclaredParameterError: If the job's ``CONTRACT`` does not
+                declare the parameter and does not allow unknown parameters.
         """
+        contract = self.CONTRACT
+        if contract is not None and param_name not in contract:
+            if not contract.allow_unknown:
+                raise UndeclaredParameterError(param_name, self.__class__.__name__)
+            self.log(
+                f"WARNING: parameter '{param_name}' is not declared in "
+                f"{self.__class__.__name__}.CONTRACT"
+            )
         params = (self.result.params if self.result else None) or {}
         value: Any = params.get(param_name)
         if is_unset(value):

@@ -8,10 +8,17 @@ from typing_extensions import override
 if TYPE_CHECKING:
     from pyspark.sql import SparkSession
 
+from overture_spark.contract import (
+    ContractValidationError,
+    JobContract,
+    config_param,
+    input_param,
+)
 from overture_spark.job import (
     JobResult,
     MissingParameterError,
     SparkSedonaJob,
+    UndeclaredParameterError,
     is_unset,
     pretty_print_elapsed_time,
 )
@@ -429,6 +436,168 @@ class TestRunInvalidParams(unittest.TestCase):
         result = JobTest().run("not-json")
         self.assertFalse(result.isSuccess)
         self.assertIn("Cannot parse params", str(result.exception))
+
+    def testUncontractedJobStartsSparkBeforeParsingParams(self):
+        class JobTest(SparkSedonaJob):
+            @override
+            def execute_job(self):
+                pass
+
+        with patch.object(
+            SparkSedonaJob, "init_spark_for_platform", autospec=True
+        ) as init:
+            result = JobTest().run("not-json")
+
+        init.assert_called_once()
+        self.assertIn("Cannot parse params", str(result.exception))
+
+
+class _ContractJob(SparkSedonaJob):
+    CONTRACT = JobContract(
+        input_param("input_path", kind="parquet"),
+        config_param("run_id"),
+        config_param("limit", "integer", default=10),
+        config_param("dry_run", "boolean", default=False),
+        config_param("token", required=False, secret=True),
+    )
+
+    def __init__(self):
+        super().__init__()
+        self.seen: dict[str, Any] = {}
+
+    @override
+    def execute_job(self):
+        self.seen = {
+            "input_path": self.get_param("input_path"),
+            "limit": self.get_param("limit", default_value=99),
+            "dry_run": self.get_bool_param("dry_run", True),
+            "token": self.get_param("token", is_required=False),
+        }
+
+
+class TestContractRun:
+    def test_validated_params_reach_the_job(self, capsys):
+        job = _ContractJob()
+        job.spark = cast("SparkSession", Mock())
+        result = job.run(
+            '{"input_path": "s3://b/in", "run_id": "r1", "limit": "5", '
+            '"dry_run": "True", "token": "hunter2"}'
+        )
+
+        assert result.isSuccess, "\n".join(result.exception_traceback)
+        assert result.params == {
+            "input_path": "s3://b/in",
+            "run_id": "r1",
+            "limit": 5,
+            "dry_run": True,
+            "token": "hunter2",
+        }
+        assert job.seen == {
+            "input_path": "s3a://b/in",
+            "limit": 5,
+            "dry_run": True,
+            "token": "hunter2",
+        }
+        out = capsys.readouterr().out
+        assert '"token": "***"' in out
+        assert "hunter2" not in out
+
+    def test_contract_defaults_win_over_get_param_defaults(self):
+        job = _ContractJob()
+        job.spark = cast("SparkSession", Mock())
+        result = job.run({"input_path": "/tmp/in", "run_id": "r1"})
+
+        assert result.isSuccess, "\n".join(result.exception_traceback)
+        assert job.seen == {
+            "input_path": "/tmp/in",
+            "limit": 10,
+            "dry_run": False,
+            "token": None,
+        }
+
+    def test_invalid_params_fail_before_spark_and_execute_job(self):
+        job = _ContractJob()
+        with (
+            patch.object(
+                job,
+                "init_spark_for_platform",
+                side_effect=AssertionError("must not start Spark"),
+            ),
+            patch.object(
+                job, "execute_job", side_effect=AssertionError("must not run")
+            ),
+        ):
+            result = job.run({"input_path": "in", "limit": "ten", "extra": 1})
+
+        assert not result.isSuccess
+        assert isinstance(result.exception, ContractValidationError)
+        assert result.exception.problems == (
+            "input_path: expected a URI with a scheme or an absolute path, got 'in'",
+            "run_id: missing required config parameter",
+            "limit: expected an integer, got 'ten'",
+            "extra: unknown parameter; declare it in the contract or set allow_unknown=True",
+        )
+        assert result.params == {"input_path": "in", "limit": "ten", "extra": 1}
+
+    def test_invalid_json_does_not_show_secret_values(self):
+        job = _ContractJob()
+        job.spark = cast("SparkSession", Mock())
+        result = job.run('{"run_id": "r1", "token": "hunter2",}')
+
+        assert not result.isSuccess
+        message = str(result.exception)
+        assert message.startswith("Cannot parse params, invalid json (Expecting")
+        assert "not shown because the job declares secret parameters" in message
+        assert "hunter2" not in "\n".join([message, *result.exception_traceback])
+
+    def test_valid_params_start_spark_after_validation(self):
+        job = _ContractJob()
+        calls = []
+
+        def init_spark(*args, **kwargs):
+            calls.append(dict(job.result.params))
+            job.spark = cast("SparkSession", Mock())
+            return job
+
+        with patch.object(job, "init_spark_for_platform", side_effect=init_spark):
+            result = job.run({"input_path": "/in", "run_id": "r1"})
+
+        assert result.isSuccess, "\n".join(result.exception_traceback)
+        assert calls == [result.params]
+
+    def test_get_param_rejects_undeclared_names(self):
+        class JobTest(_ContractJob):
+            @override
+            def execute_job(self):
+                self.get_param("test_area", "", is_required=False)
+
+        job = JobTest()
+        job.spark = cast("SparkSession", Mock())
+        result = job.run({"input_path": "/in", "run_id": "r1"})
+
+        assert not result.isSuccess
+        assert isinstance(result.exception, UndeclaredParameterError)
+        assert result.exception.param_name == "test_area"
+        assert "not declared in JobTest.CONTRACT" in str(result.exception)
+
+    def test_allow_unknown_passes_and_warns_on_undeclared_names(self):
+        class JobTest(SparkSedonaJob):
+            CONTRACT = JobContract(config_param("run_id"), allow_unknown=True)
+
+            @override
+            def execute_job(self):
+                self.log_data("legacy", self.get_param("legacy"))
+
+        job = JobTest()
+        job.spark = cast("SparkSession", Mock())
+        result = job.run({"run_id": "r1", "legacy": "x"})
+
+        assert result.isSuccess, "\n".join(result.exception_traceback)
+        assert result.data["legacy"] == "x"
+        assert any(
+            "WARNING: parameter 'legacy' is not declared in JobTest.CONTRACT" in m
+            for m in result.messages
+        )
 
 
 class TestCheckPlanSize(unittest.TestCase):

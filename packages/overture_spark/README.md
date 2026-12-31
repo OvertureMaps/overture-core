@@ -25,6 +25,46 @@ class CollectionJob(SparkSedonaJob):
 
 `getSparkSedonaSession` (in `overture_spark/__init__.py`) is the one call in this package that actually needs a real Spark/Sedona session — it, and everything downstream of it, imports `pyspark`/`apache-sedona` lazily and only there. Platform detection, version/JAR helpers, and `SparkSedonaJob`'s parameter/logging logic are plain Python and importable without either installed.
 
+## Declaring a job contract
+
+A job can declare the parameters it accepts as a `CONTRACT`, giving each a role: `config` values determine results, `input` values name data the job reads, and `output` values name where it writes. Airflow DAGs and local test scenarios then call the job through the same checked interface, and test tools can bind inputs to fixtures, redirect outputs and record config.
+
+```python
+from overture_spark.contract import JobContract, config_param, input_param, output_param
+from overture_spark.job import SparkSedonaJob
+
+
+class CollectionJob(SparkSedonaJob):
+    CONTRACT = JobContract(
+        input_param("input_path", kind="parquet", description="Features to process"),
+        output_param("output_path", kind="parquet"),
+        config_param("run_id", description="Run timestamp, e.g. 20261231T000000"),
+        config_param("max_features", "integer", default=1000),
+        config_param("dry_run", "boolean", default=False),
+        config_param("test_area", required=False),
+        config_param("api_token", required=False, secret=True),
+    )
+
+    def execute_job(self) -> None:
+        df = self.spark.read.parquet(self.get_param("input_path"))
+        df = self.apply_test_area_filter(df).limit(self.get_param("max_features"))
+        if not self.get_param("dry_run"):
+            df.write.parquet(self.get_param("output_path"))
+```
+
+With a contract, `run(params)` validates the parameters before it builds a Spark session, and fails with a `ContractValidationError` listing every missing, mistyped and unknown parameter. `execute_job` then sees validated values: defaults applied, unset optional parameters as `None`, and text converted to the declared type, so `"5"` becomes `5`, `"True"` becomes `True` and JSON text becomes a list or dict. A `string` also accepts what a DAG with `render_template_as_native_obj=True` makes of number text: a number becomes `str(value)`, and a list or tuple of numbers, such as a bbox `test_area`, is joined with commas. A job therefore gets the same values whether Airflow rendered them as template text, rendered them natively, or a local scenario passed them directly. The types are `string`, `integer`, `number`, `boolean`, `array`, `object` and `uri` (a string with a scheme, such as `s3://` or `file:`, or an absolute path). Unset values follow the `is_unset` rule above. Secret values are masked in the logged parameters and in errors, and secret defaults are never exported.
+
+Parameters the contract doesn't declare are rejected, and `get_param` raises `UndeclaredParameterError` for an undeclared name, because such a parameter could never have been passed. `get_bool_param`, `get_test_area_param` and `apply_test_area_filter` read through `get_param`, so a job that filters by test area declares `test_area`. While migrating a job, `JobContract(..., allow_unknown=True)` passes undeclared parameters through unchanged and logs a warning when the job reads one. Jobs without a contract behave as before.
+
+Tools can read a contract without starting Spark:
+
+```bash
+python -m overture_spark.contract mypkg.jobs:CollectionJob
+python -m overture_spark.contract --json-schema mypkg.jobs:CollectionJob
+```
+
+The first prints `{"job": "mypkg.jobs:CollectionJob", "contract": {...}}`, with a `null` contract for a job that declares none; `describe_job("mypkg.jobs:CollectionJob")` returns the same data in Python. The second prints a JSON Schema (2020-12) of the validated values, with roles in `x-overture-role` and `x-overture-kind` annotations, and fails if the job has no contract. Both record the format version: `contract_version` and `x-overture-contract-version` are `1`. Each command imports the job's module, so it needs the job's package installed, but it doesn't import `pyspark` itself.
+
 ## Iceberg table adapters
 
 The Iceberg registry in `overture_core.iceberg.tables.toml` owns durable table identity and schema metadata. `overture_spark.iceberg.schema` translates registered fields into PySpark `StructType` values. `overture_spark.iceberg.tables` verifies namespaces and renders registered fields, partitioning, and table properties as Iceberg DDL.
